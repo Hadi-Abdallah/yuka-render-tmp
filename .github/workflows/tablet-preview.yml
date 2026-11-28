@@ -3,6 +3,9 @@ on:
   push:
     branches: [codex/tablet-room-preview]
   workflow_dispatch:
+concurrency:
+  group: tablet-preview-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -45,6 +48,9 @@ jobs:
         env:
           RENDER_SHARD: ${{ matrix.shard }}
         run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_motion.py
+      - name: Install FFmpeg for stills
+        if: matrix.shard == 'stills'
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
       - name: Render stills
         if: matrix.shard == 'stills'
         run: |
@@ -54,7 +60,9 @@ jobs:
       - name: Collect render outputs
         run: |
           mkdir deliver
-          find motion preview -type f -name '*.png' -exec cp {} deliver/ ';' 2>/dev/null || test -n "$(ls -A deliver)"
+          mkdir -p motion preview
+          find motion preview -type f -name '*.png' -exec cp {} deliver/ ';'
+          test -n "$(ls -A deliver)"
       - uses: actions/upload-artifact@v4
         with:
           name: raw-${{ matrix.shard }}
@@ -71,6 +79,8 @@ jobs:
           pattern: raw-*
           path: rendered
           merge-multiple: true
+      - name: Install FFmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
       - name: Encode camera review
         run: |
           test "$(find rendered -name '[0-9][0-9][0-9][0-9].png' | wc -l)" -eq 138

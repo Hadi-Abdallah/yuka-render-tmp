@@ -128,7 +128,13 @@ deskwood.name = 'Secondary desk | oiled American walnut'
 hue = next(n for n in deskwood.node_tree.nodes if n.type == 'HUE_SAT')
 for link in list(hue.inputs['Value'].links):
     deskwood.node_tree.links.remove(link)
-hue.inputs['Value'].default_value = 1.15
+hue.inputs['Value'].default_value = 1.13
+finish = deskwood.node_tree.nodes.new('ShaderNodeMixRGB')
+finish.blend_type = 'MULTIPLY'
+finish.inputs[0].default_value = .75
+finish.inputs[2].default_value = (1.0,.73,.52,1)
+deskwood.node_tree.links.new(hue.outputs['Color'],finish.inputs[1])
+deskwood.node_tree.links.new(finish.outputs[0],deskwood.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
 deskwood.node_tree.nodes.get('Principled BSDF').inputs['Coat Weight'].default_value = .09
 upright_wood = bpy.data.materials['shelfv']
 iron = material('Powder coated graphite', (.055,.052,.049), .49, .28, .009)
@@ -158,7 +164,7 @@ box('Walnut drawer front',(x-2.52,y-2.48,top-.66),(2.59,.09,.435),deskwood,.026)
 box('Drawer finger pull',(x-2.52,y-2.55,top-.55),(.76,.08,.064),brass,.023)
 
 # Storage aligns with the back wall, beyond the existing shelves.
-cab = 20.4
+cab = 23.15
 box('Wardrobe plinth',(cab,13.25,floor+.43),(7.80,5.32,.86),iron,.04)
 box('Wardrobe carcass',(cab,13.43,2.72),(8.18,5.75,18.86),upright_wood,.055)
 for dx in (-1.995,1.995):
@@ -168,6 +174,33 @@ for dx in (-.27,.27):
     for dz in (-.64,.64):
         cylinder('Wardrobe handle standoff',(cab+dx,10.24,2.0+dz),.042,.16,brass).rotation_euler[0]=math.pi/2
     cylinder('Wardrobe pull',(cab+dx,10.15,2.0),.035,1.39,brass)
+# A fabric panel softens the transition from the old bookcase to the wardrobe.
+curtain = material('Warm grey woven curtain',(.228,.197,.158),.83,0,.015)
+cbsdf = curtain.node_tree.nodes.get('Principled BSDF')
+cbsdf.inputs['Sheen Weight'].default_value = .19
+cols, rows = 110, 46
+curtain_verts = []
+for j in range(rows+1):
+    v = j/rows
+    for i in range(cols+1):
+        u=i/cols
+        fold = math.sin(u*math.tau*7.15 + .22*math.sin(v*3+u*4))
+        smaller = math.sin(u*math.tau*14.3 -.65 + .1*math.sin(v*8))
+        px=13.65 + 4.82*u + (.06*math.sin(v*5))*(2*u-1)
+        py=15.40+(.16+.12*(1-v)**2)*fold+.045*smaller
+        pz=floor+.33+24*v+.05*(1-v)**7*math.sin(u*47)
+        curtain_verts.append((px,py,pz))
+curtain_faces = [(j*(cols+1)+i, j*(cols+1)+i+1,(j+1)*(cols+1)+i+1,(j+1)*(cols+1)+i)
+                 for j in range(rows) for i in range(cols)]
+curtain_mesh=bpy.data.meshes.new('Curtain folds')
+curtain_mesh.from_pydata(curtain_verts, [], curtain_faces)
+curtain_mesh.update()
+curtain_obj=bpy.data.objects.new('Full-height woven curtain',curtain_mesh)
+collection.objects.link(curtain_obj)
+curtain_mesh.materials.append(curtain)
+for face in curtain_mesh.polygons:
+    face.use_smooth=True
+curtain_obj.modifiers.new('Cloth thickness','SOLIDIFY').thickness=.018
 box('Room skirting', (21.95,16.29,floor+.31),(17.2,.24,.62),paint,.035)
 box('Room return wall',(27.4,3.1,6.1),(.25,26.8,27.4),paint,.015)
 box('Return wall skirting',(27.18,3.1,floor+.31),(.21,26.6,.62),paint,.033)
@@ -211,7 +244,7 @@ for face in list(mesh.polygons)[1:]:
 uv = mesh.uv_layers.new(name='Display UV')
 for loop in mesh.loops:
     a, _, b = mesh.vertices[loop.vertex_index].co
-    uv.data[loop.index].uv = (a/2.641+.5, (b/1.981)/.75+.5)
+    uv.data[loop.index].uv = (a/2.641*.77+.49, (b/1.981)*.93+.465)
 
 bpy.context.view_layer.update()
 def fitted(obj, position):
@@ -295,9 +328,9 @@ def area(name, loc, target, energy, size, color):
     return obj
 
 
-area('Light below lamp shade',(lx+.10,ly-.67,top+3.14),(lx+.56,ly-.95,top),24,.72,(1,.76,.52))
-area('Soft evening window spill',(22,-4.5,8.0),(16,2,1),315,7.5,(.83,.90,1))
-area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),130,8,(1,.77,.57))
+area('Light below lamp shade',(lx+.10,ly-.67,top+3.14),(lx+.56,ly-.95,top),98,.62,(1,.70,.43))
+area('Soft evening window spill',(22,-4.5,8.0),(16,2,1),275,7.5,(.89,.94,1))
+area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),120,8,(1,.79,.62))
 
 for n,z,mt in [('Linen notebook lower cover',.025,linen),('Notebook paper block',.091,paper),
                ('Linen notebook upper cover',.157,linen)]:
