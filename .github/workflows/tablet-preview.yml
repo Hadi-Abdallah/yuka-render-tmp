@@ -6,28 +6,84 @@ on:
 permissions:
   contents: read
 jobs:
-  preview:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - name: Install dependencies and Blender
+      - name: Fetch verified Blender build
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq ffmpeg libxrender1 libxi6 libxkbcommon0 libgl1 libegl1 libsm6 libxxf86vm1 libxfixes3
           F=blender-5.3.0-linux-x64.tar.xz
           U=https://download.blender.org/release/Blender5.3
-          curl -fsSL --retry 5 $U/blender-5.3.0.sha256 | grep "$F" > sum
+          curl -fsSL --retry 5 "$U/blender-5.3.0.sha256" | grep "$F" > sum
           curl -fsSL --retry 5 -o "$F" "$U/$F"
           sha256sum -c sum
-          tar xf "$F"
-          ffmpeg -v error -y -ss 4 -i laptop.mp4 -frames:v 1 laptop-frame.jpg
-          ffmpeg -v error -y -ss 4 -i phone.mp4 -frames:v 1 phone-frame.jpg
-      - name: Build and render preview
-        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_tablet_v2.py
       - uses: actions/upload-artifact@v4
         with:
-          name: tablet-room-preview
-          path: preview/*.png
+          name: blender-build
+          path: blender-5.3.0-linux-x64.tar.xz
+          compression-level: 0
+          retention-days: 1
+  render:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,stills]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: blender-build
+      - name: Unpack and check Blender
+        run: |
+          tar xf blender-5.3.0-linux-x64.tar.xz
+          ./blender-5.3.0-linux-x64/blender --version
+      - name: Render motion
+        if: matrix.shard != 'stills'
+        env:
+          RENDER_SHARD: ${{ matrix.shard }}
+        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_motion.py
+      - name: Render stills
+        if: matrix.shard == 'stills'
+        run: |
+          ffmpeg -v error -y -ss 4 -i laptop.mp4 -frames:v 1 laptop-frame.jpg
+          ffmpeg -v error -y -ss 4 -i phone.mp4 -frames:v 1 phone-frame.jpg
+          ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_tablet_v2.py
+      - name: Collect render outputs
+        run: |
+          mkdir deliver
+          find motion preview -type f -name '*.png' -exec cp {} deliver/ ';' 2>/dev/null || test -n "$(ls -A deliver)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-${{ matrix.shard }}
+          path: deliver/
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+  assemble:
+    needs: render
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: raw-*
+          path: rendered
+          merge-multiple: true
+      - name: Encode camera review
+        run: |
+          test "$(find rendered -name '[0-9][0-9][0-9][0-9].png' | wc -l)" -eq 138
+          test -s rendered/01-room.png
+          test -s rendered/02-tablet.png
+          ffmpeg -hide_banner -loglevel error -y -framerate 8 -i rendered/%04d.png -c:v libx264 -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24' -crf 18 -pix_fmt yuv420p -movflags +faststart rendered/03-camera.mp4
+          ffprobe -v error -show_entries format=duration -of default=nw=1 rendered/03-camera.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tablet-room-review
+          path: |
+            rendered/01-room.png
+            rendered/02-tablet.png
+            rendered/03-camera.mp4
           retention-days: 7
-
 

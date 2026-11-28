@@ -250,6 +250,10 @@ for dx in (-.72,.72):
 fitted(box('Stand padded backplate',(0,0,0),(.86,.094,.71),stand,.062),(0,.078,-.78))
 fitted(box('Cradle crossmember',(0,0,0),(1.57,.10,.085),stand,.027),(0,.08,-1.08))
 bpy.context.view_layer.update()
+mount = tablet.matrix_world @ Vector((0,.128,-.78))
+link_between('Stand head to padded backplate', joints[-1], mount, .17,.12,stand)
+swivel = cylinder('Stand head swivel',mount,.104,.12,stand)
+swivel.rotation_euler[0] = math.pi/2
 plug = tablet.matrix_world @ Vector((1.63,0,0))
 relief = tablet.matrix_world @ Vector((1.76,0,-.017))
 tube('USB-C cable with tabletop slack',[plug,relief, (x+2.09,y-.08,top+2.02),
@@ -341,15 +345,22 @@ cam.data.keyframe_insert('lens',frame=648)
 scene.frame_start=0
 scene.frame_end=960
 
-if (base_dir/'laptop.mp4').exists():
-    image=bpy.data.images.load(str(base_dir/'laptop.mp4'),check_existing=True)
-    image.source='MOVIE'
-    image.filepath='//laptop.mp4'
-    movie.image=image
-    movie.image_user.frame_duration=image.frame_duration
-    movie.image_user.frame_start=750
-    movie.image_user.use_cyclic=True
-    movie.image_user.use_auto_refresh=True
+for node, filename, start, loop in [
+    (movie, 'laptop.mp4', 750, True),
+    (next(n for n in bpy.data.materials['lscreen'].node_tree.nodes if n.type=='TEX_IMAGE'), 'laptop.mp4', 0, False),
+    (next(n for n in bpy.data.materials['pscreen'].node_tree.nodes if n.type=='TEX_IMAGE'), 'phone.mp4', 0, False),
+]:
+    path = base_dir / filename
+    if not path.exists():
+        continue
+    image = bpy.data.images.load(str(path), check_existing=True)
+    image.source = 'MOVIE'
+    image.filepath = '//' + filename
+    node.image = image
+    node.image_user.frame_duration = image.frame_duration
+    node.image_user.frame_start = start
+    node.image_user.use_cyclic = loop
+    node.image_user.use_auto_refresh = True
 
 scene.frame_set(931)
 bpy.ops.wm.save_as_mainfile(filepath=str(base_dir/'room-tablet-v2.blend'),compress=True)
