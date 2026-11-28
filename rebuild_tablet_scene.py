@@ -1,8 +1,9 @@
 import math
+import random
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 scene = bpy.context.scene
 collection = bpy.data.collections.new('Second desk | YukaLab')
@@ -138,8 +139,8 @@ deskwood.node_tree.links.new(finish.outputs[0],deskwood.node_tree.nodes.get('Pri
 deskwood.node_tree.nodes.get('Principled BSDF').inputs['Coat Weight'].default_value = .09
 upright_wood = bpy.data.materials['shelfv']
 iron = material('Powder coated graphite', (.055,.052,.049), .49, .28, .009)
-alum = material('Anodized Space Black', (.135,.142,.15), .28,.86,.0008)
-stand = material('Stand satin charcoal', (.094,.10,.104),.37,.60,.002)
+alum = material('Anodized Space Black', (.116,.118,.12), .38,.78,.0012)
+stand = material('Stand graphite powder coat', (.065,.067,.065),.59,.24,.004)
 rubber = material('Soft graphite elastomer', (.024,.025,.027),.66,0,.003)
 cord = material('Charcoal woven cable jacket', (.047,.045,.043),.65,0,.004)
 brass = material('Blackened brass', (.28,.19,.095),.33,.75,.001)
@@ -201,6 +202,11 @@ curtain_mesh.materials.append(curtain)
 for face in curtain_mesh.polygons:
     face.use_smooth=True
 curtain_obj.modifiers.new('Cloth thickness','SOLIDIFY').thickness=.018
+window_frame = material('Window frame warm off-white',(.43,.41,.36),.57,.05,.005)
+for wx in (13.39,18.70):
+    box('Window upright reveal',(wx,15.86,4.38),(.22,1.00,12.0),window_frame,.027)
+box('Window lower reveal',(16.045,15.83,-1.66),(5.48,1.13,.24),window_frame,.04)
+box('Window upper reveal',(16.045,15.84,10.37),(5.48,1.05,.27),window_frame,.024)
 box('Room skirting', (21.95,16.29,floor+.31),(17.2,.24,.62),paint,.035)
 box('Room return wall',(27.4,3.1,6.1),(.25,26.8,27.4),paint,.015)
 box('Return wall skirting',(27.18,3.1,floor+.31),(.21,26.6,.62),paint,.033)
@@ -213,9 +219,22 @@ tablet.rotation_euler = (math.radians(-15),0,math.radians(-7))
 body = slab('Anodized unibody',
             [(2.797,2.136,.151,.026),(2.816,2.155,.160,.016),
              (2.816,2.155,.160,-.015),(2.801,2.140,.153,-.024)],alum,tablet)
-glass = material('Continuous anti-reflective cover glass',(.003,.003,.004),.22)
+glass = material('Continuous anti-reflective cover glass',(.002,.002,.003),.31)
 bsdf = glass.node_tree.nodes.get('Principled BSDF')
-bsdf.inputs['Specular IOR Level'].default_value = .25
+bsdf.inputs['Specular IOR Level'].default_value = .15
+glass_noise = glass.node_tree.nodes.new('ShaderNodeTexNoise')
+glass_noise.inputs['Scale'].default_value = 7.5
+glass_noise.inputs['Detail'].default_value = 4
+glass_noise.inputs['Roughness'].default_value = .64
+glass_coords = glass.node_tree.nodes.new('ShaderNodeTexCoord')
+glass.node_tree.links.new(glass_coords.outputs['UV'],glass_noise.inputs['Vector'])
+glass_rough = glass.node_tree.nodes.new('ShaderNodeMapRange')
+glass_rough.inputs['From Min'].default_value=.31
+glass_rough.inputs['From Max'].default_value=.71
+glass_rough.inputs['To Min'].default_value=.265
+glass_rough.inputs['To Max'].default_value=.33
+glass.node_tree.links.new(glass_noise.outputs['Fac'],glass_rough.inputs[0])
+glass.node_tree.links.new(glass_rough.outputs[0],bsdf.inputs['Roughness'])
 movie = glass.node_tree.nodes.new('ShaderNodeTexImage')
 movie.name = 'Tablet playback'
 movie.extension = 'CLIP'
@@ -224,7 +243,10 @@ glass.node_tree.links.new(movie.outputs['Color'],bsdf.inputs['Emission Color'])
 bsdf.inputs['Emission Strength'].default_value = .74
 
 # The border and the active panel share the same surface depth.
-border = material('Printed black mask on glass',(.003,.003,.004),.22)
+border = glass.copy()
+border.name = 'Printed black mask beneath the same cover glass'
+border_bsdf = border.node_tree.nodes.get('Principled BSDF')
+border_bsdf.inputs['Emission Strength'].default_value=0
 outer = rounded_loop(2.799,2.138,.150)
 inner = rounded_loop(2.641,1.981,.077)
 count = len(outer)
@@ -267,8 +289,9 @@ fitted(box('Connector strain relief',(0,0,0),(.064,.039,.058),cord,.009),(1.598,
 
 # An articulated, weighted stand with visible pivot axles.
 bx, by = x+.21,y+.37
-foot = cylinder('Weighted stand base',(bx,by,top+.074),.75,.138,stand,.037)
-foot.scale.y = 1.28
+foot = cylinder('Weighted stand base',(bx,by,top+.058),.75,.105,stand,.022)
+foot.scale.y = 1.17
+foot.scale.x = .89
 cylinder('Pedestal pivot socket',(bx,by+.21,top+.203),.177,.125,stand,.018)
 joints = [(bx,by+.21,top+.27),(bx,by+.40,top+.99),(bx,by+.19,top+1.48)]
 for a,b in zip(joints,joints[1:]):
@@ -295,24 +318,69 @@ tube('USB-C cable with tabletop slack',[plug,relief, (x+2.09,y-.08,top+2.02),
     (x+3.70,y+2.83,top-.07),(x+3.71,y+2.96,top-.52),
     (x+3.46,y+2.67,top-.99),(x+3.51,y+2.62,top-1.42)],.018,cord)
 
-# A lamp and a notebook give the desk a purpose and a visible source of warm light.
-lx, ly = x-3.12,y+1.43
-cylinder('Lamp weighted foot',(lx,ly,top+.078),.52,.15,iron,.024)
-tube('Lamp bent steel arm',[(lx,ly,top+.15),(lx,ly,top+2.89),
-     (lx-.07,ly-.28,top+3.52),(lx+.06,ly-.62,top+3.57)],.063,iron)
-shade_mat = material('Lamp shade ceramic coating',(.12,.084,.052),.36,.24,.005)
-bpy.ops.mesh.primitive_cone_add(vertices=72,radius1=.59,radius2=.36,depth=.52,
-                               end_fill_type='NOTHING',location=(lx+.10,ly-.67,top+3.39))
-shade = move_to_set(bpy.context.object,'Spun desk-lamp shade',shade_mat)
-for face in shade.data.polygons:
-    face.use_smooth = True
-shade.modifiers.new('Metal shade thickness','SOLIDIFY').thickness=.025
-cylinder('Lamp shade cap',(lx+.10,ly-.67,top+3.66),.363,.033,shade_mat)
-diffuser = material('Frosted lamp diffuser',(.7,.46,.25),.5)
-d = diffuser.node_tree.nodes.get('Principled BSDF')
-d.inputs['Emission Color'].default_value=(1,.56,.27,1)
-d.inputs['Emission Strength'].default_value=3
-cylinder('Recessed lamp diffuser',(lx+.10,ly-.67,top+3.19),.43,.045,diffuser)
+# Place independently textured, worn CC0 props using their real dimensions.
+def import_prop(asset, select, pivot, destination, scale, angle):
+    directory = base_dir/'room-assets'/asset
+    asset_file = directory/(asset+'_1k.blend')
+    if not asset_file.exists():
+        raise FileNotFoundError(asset_file)
+    old_images = set(bpy.data.images)
+    with bpy.data.libraries.load(str(asset_file), link=False) as (source, loaded):
+        loaded.objects = list(source.objects)
+    imported = [obj for obj in loaded.objects if obj is not None]
+    for obj in imported:
+        collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    transform = (Matrix.Translation(Vector(destination)) @
+                 Matrix.Rotation(math.radians(angle), 4, 'Z') @
+                 Matrix.Scale(scale, 4) @ Matrix.Translation(-Vector(pivot)))
+    graph = bpy.context.evaluated_depsgraph_get()
+    for original in imported:
+        if original.type != 'MESH' or not select(original.name):
+            continue
+        evaluated = original.evaluated_get(graph)
+        matrix = evaluated.matrix_world.copy()
+        model = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True, depsgraph=graph)
+        obj = bpy.data.objects.new('Room prop | '+original.name, model)
+        collection.objects.link(obj)
+        obj.matrix_world = transform @ matrix
+    for obj in imported:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for image in set(bpy.data.images)-old_images:
+        if image.source != 'FILE':
+            continue
+        filename = image.filepath.replace(chr(92),'/').rsplit('/',1)[-1]
+        path = directory/'textures'/filename
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        image.filepath = str(path)
+        color_space = image.colorspace_settings.name
+        image.reload()
+        image.colorspace_settings.name = color_space
+        image.pack()
+    return transform
+
+
+chair_xy = (12.38,-2.85)
+import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_chair_01'),
+            (0,0,0),(*chair_xy,floor),9.3,-13)
+notebook_center = (x-1.95,y-.39,top+.006)
+import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
+            notebook_center,8.2,12)
+import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
+            (x-1.43,y-.45,top+.157),10,32)
+import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
+            (x-2.43,y-1.67,top+.004),10,-17)
+
+lx,ly = x-3.55,y+2.48
+lamp_transform = import_prop(
+    'desk_lamp_arm_01',lambda n:n.startswith('geo_'),(0,0,0),(lx,ly,top+.047),6.15,79)
+box('Steel angle clamp around rear desk edge',(lx,ly+.29,top-.185),(.47,.30,.47),iron,.035)
+box('Upper padded lamp foot',(lx,ly,top+.024),(.49,.41,.048),rubber,.022)
+box('Lower clamp pad',(lx,ly,top-.376),(.42,.39,.081),rubber,.022)
+tube('Lamp cord along the desk rear',[(lx,ly+.10,top+.34),(lx-.12,ly+.12,top+.06),
+     (lx-.26,ly+.17,top+.02),(lx-.64,ly+.26,top+.02),(lx-.73,ly+.38,top-.06),
+     (lx-.69,ly+.47,top-.50),(lx-.65,ly+.45,top-.99)],.023,cord)
 
 
 def area(name, loc, target, energy, size, color):
@@ -328,22 +396,32 @@ def area(name, loc, target, energy, size, color):
     return obj
 
 
-area('Light below lamp shade',(lx+.10,ly-.67,top+3.14),(lx+.56,ly-.95,top),98,.62,(1,.70,.43))
-area('Soft evening window spill',(22,-4.5,8.0),(16,2,1),275,7.5,(.89,.94,1))
-area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),120,8,(1,.79,.62))
+lamp_opening = lamp_transform @ Vector((-.196,-.131,.53))
+area('Incandescent task light inside shade',lamp_opening,(lx+.35,ly-1.04,top),65,.62,(1,.76,.53))
+area('Soft evening window spill',(23.2,-3.7,9.4),(16,2,1),220,10.5,(.90,.94,1))
+area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),116,8,(1,.81,.66))
 
-for n,z,mt in [('Linen notebook lower cover',.025,linen),('Notebook paper block',.091,paper),
-               ('Linen notebook upper cover',.157,linen)]:
-    note=box(n,(x-2.15,y-.84,top+z),(1.78,1.24,.035 if mt==linen else .096),mt,.032)
-    note.rotation_euler.z=math.radians(14)
-for i in range(10):
-    line=box('Layered paper edges',(x-2.15,y-.84,top+.049+i*.008),
-             (1.733,1.239,.0014),linen,.001)
-    line.rotation_euler.z=math.radians(14)
-pen=cylinder('Matte rollerball pen',(x-2.06,y-.73,top+.221),.049,1.40,iron,.014)
-pen.rotation_euler=(0,math.pi/2,math.radians(33))
-tip=cylinder('Pen clip collar',(x-2.48,y-1.002,top+.221),.052,.074,brass,.005)
-tip.rotation_euler=pen.rotation_euler
+# Dust is sparse and concentrated near the back edge and feet, away from hand contact.
+rng = random.Random(142)
+dust = material('Muted warm dust fibres',(.26,.23,.195),.96)
+dust_vertices, dust_faces = [], []
+for i in range(145):
+    px=x+rng.uniform(-4.4,4.4)
+    py=y+rng.uniform(1.05,2.64)
+    radius=rng.uniform(.0013,.006)
+    heading=rng.uniform(0,math.tau)
+    base=len(dust_vertices)
+    d=Vector((math.cos(heading)*radius,math.sin(heading)*radius,0))
+    q=Vector((-d.y*.3,d.x*.3,0))
+    center=Vector((px,py,top+.002))
+    dust_vertices.extend([center-d-q,center+d-q,center+d+q,center-d+q])
+    dust_faces.append((base,base+1,base+2,base+3))
+dust_mesh=bpy.data.meshes.new('Tabletop dust flecks')
+dust_mesh.from_pydata(dust_vertices,[],dust_faces)
+dust_mesh.update()
+dust_obj=bpy.data.objects.new('Subtle settled dust',dust_mesh)
+collection.objects.link(dust_obj)
+dust_mesh.materials.append(dust)
 
 # Continue the existing take with a pause, a pan, and a short push-in.
 cam=scene.camera
@@ -353,7 +431,7 @@ for frame, location, aim, lens, fstop, roll in [
     (681,(-1.53,-10.02,4.00),(1.55,.05,1.05),40,1.08,0),
     (729,(1.40,-10.52,4.08),(6.55,1.15,1.07),37,1.6,-.011),
     (776,(6.90,-10.08,4.28),(13.60,1.90,1.65),36,1.85,.009),
-    (825,(11.75,-8.85,4.02),(15.05,1.65,1.64),36,2.0,.006),
+    (825,(10.6,-9.1,4.10),(14.85,1.35,1.46),35,2.0,.006),
     (875,(15.32,-6.90,3.91),(15.84,1.56,1.65),37,2.0,-.006),
     (931,(17.64,-5.95,3.75),(16.08,1.49,1.73),39,2.15,-.003),
     (960,(17.83,-5.69,3.71),(16.12,1.51,1.77),39,2.15,0),
