@@ -1,0 +1,32 @@
+name: Tablet room preview
+on:
+  push:
+    branches: [codex/tablet-room-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies and Blender
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg libxrender1 libxi6 libxkbcommon0 libgl1 libegl1 libsm6 libxxf86vm1 libxfixes3
+          F=blender-5.3.0-linux-x64.tar.xz
+          U=https://download.blender.org/release/Blender5.3
+          curl -fsSL --retry 5 $U/blender-5.3.0.sha256 | grep "$F" > sum
+          curl -fsSL --retry 5 -o "$F" "$U/$F"
+          sha256sum -c sum
+          tar xf "$F"
+          ffmpeg -v error -y -ss 4 -i laptop.mp4 -frames:v 1 laptop-frame.jpg
+          ffmpeg -v error -y -ss 4 -i phone.mp4 -frames:v 1 phone-frame.jpg
+      - name: Build and render preview
+        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 -P add_tablet_scene.py -P preview_tablet.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tablet-room-preview
+          path: preview/*.png
+          retention-days: 7
+
