@@ -1,0 +1,356 @@
+import math
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+scene = bpy.context.scene
+collection = bpy.data.collections.new('Second desk | YukaLab')
+scene.collection.children.link(collection)
+base_dir = Path(bpy.data.filepath).parent
+top = -0.32
+floor = -7.55
+x, y = 16.0, 1.55
+
+
+def move_to_set(obj, name, material):
+    obj.name = name
+    for old in list(obj.users_collection):
+        old.objects.unlink(obj)
+    collection.objects.link(obj)
+    obj.data.materials.append(material)
+    return obj
+
+
+def material(name, color, roughness=.45, metallic=0, grain=0):
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = (*color, 1)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    bsdf = nodes.get('Principled BSDF')
+    bsdf.inputs['Base Color'].default_value = (*color, 1)
+    bsdf.inputs['Metallic'].default_value = metallic
+    bsdf.inputs['Roughness'].default_value = roughness
+    if grain:
+        noise = nodes.new('ShaderNodeTexNoise')
+        noise.inputs['Scale'].default_value = 135
+        coord = nodes.new('ShaderNodeTexCoord')
+        links.new(coord.outputs['Object'], noise.inputs['Vector'])
+        bump = nodes.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value = .21
+        bump.inputs['Distance'].default_value = grain
+        links.new(noise.outputs['Fac'], bump.inputs['Height'])
+        links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def bevel(obj, width):
+    if width:
+        mod = obj.modifiers.new('Edge highlight', 'BEVEL')
+        mod.width = width
+        mod.segments = 4
+        obj.modifiers.new('Face normals', 'WEIGHTED_NORMAL')
+    return obj
+
+
+def box(name, loc, dims, mat, edge=.018):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
+    obj = bpy.context.object
+    obj.scale = dims
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return bevel(move_to_set(obj, name, mat), edge)
+
+
+def cylinder(name, loc, rad, depth, mat, edge=.012):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=rad, depth=depth, location=loc)
+    obj = move_to_set(bpy.context.object, name, mat)
+    for face in obj.data.polygons:
+        face.use_smooth = len(face.vertices) == 4
+    return bevel(obj, edge)
+
+
+def link_between(name, a, b, width, depth, mat):
+    a, b = Vector(a), Vector(b)
+    obj = box(name, (a+b)/2, (width, depth, (b-a).length), mat, .045)
+    obj.rotation_euler = (b-a).to_track_quat('Z', 'Y').to_euler()
+    return obj
+
+
+def tube(name, coords, radius, mat):
+    data = bpy.data.curves.new(name, 'CURVE')
+    data.dimensions = '3D'
+    data.resolution_u = 24
+    data.bevel_depth = radius
+    data.bevel_resolution = 5
+    data.use_fill_caps = True
+    spline = data.splines.new('BEZIER')
+    spline.bezier_points.add(len(coords)-1)
+    for point, coord in zip(spline.bezier_points, coords):
+        point.co = coord
+        point.handle_left_type = point.handle_right_type = 'AUTO'
+    obj = bpy.data.objects.new(name, data)
+    collection.objects.link(obj)
+    data.materials.append(mat)
+    return obj
+
+
+def rounded_loop(width, height, radius):
+    offsets = ((1,1,0), (-1,1,90), (-1,-1,180), (1,-1,270))
+    return [(sx*(width/2-radius)+radius*math.cos(math.radians(angle+i*7.5)),
+             sz*(height/2-radius)+radius*math.sin(math.radians(angle+i*7.5)))
+            for sx, sz, angle in offsets for i in range(13)]
+
+
+def slab(name, profiles, mat, parent):
+    rings = [rounded_loop(w,h,r) for w,h,r,_ in profiles]
+    verts = [(a,d,b) for (w,h,r,d),ring in zip(profiles,rings) for a,b in ring]
+    n = len(rings[0])
+    faces = [tuple(range(n-1,-1,-1))]
+    faces += [(i*n+j, i*n+(j+1)%n, (i+1)*n+(j+1)%n, (i+1)*n+j)
+              for i in range(len(rings)-1) for j in range(n)]
+    faces.append(tuple(range((len(rings)-1)*n,len(rings)*n)))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+    obj.parent = parent
+    mesh.materials.append(mat)
+    for face in list(mesh.polygons)[1:-1]:
+        face.use_smooth = True
+    return obj
+
+
+# The original packed photographic veneers stay available when the scene moves machines.
+deskwood = bpy.data.materials['shelfw'].copy()
+deskwood.name = 'Secondary desk | oiled American walnut'
+hue = next(n for n in deskwood.node_tree.nodes if n.type == 'HUE_SAT')
+for link in list(hue.inputs['Value'].links):
+    deskwood.node_tree.links.remove(link)
+hue.inputs['Value'].default_value = 1.15
+deskwood.node_tree.nodes.get('Principled BSDF').inputs['Coat Weight'].default_value = .09
+upright_wood = bpy.data.materials['shelfv']
+iron = material('Powder coated graphite', (.055,.052,.049), .49, .28, .009)
+alum = material('Anodized Space Black', (.135,.142,.15), .28,.86,.0008)
+stand = material('Stand satin charcoal', (.094,.10,.104),.37,.60,.002)
+rubber = material('Soft graphite elastomer', (.024,.025,.027),.66,0,.003)
+cord = material('Charcoal woven cable jacket', (.047,.045,.043),.65,0,.004)
+brass = material('Blackened brass', (.28,.19,.095),.33,.75,.001)
+paper = material('Warm natural paper', (.61,.57,.49),.8,0,.002)
+linen = material('Taupe linen', (.33,.285,.23), .85,0,.014)
+paint = bpy.data.materials['plaster']
+
+# A standalone writing desk with a slim solid top and a suspended drawer.
+box('Oiled desktop with eased edges', (x,y,top-.15), (9.25,5.55,.30), deskwood, .055)
+box('Front underside undercut', (x,y-.21,top-.335),(8.87,4.75,.085),deskwood,.028)
+for dx in (-3.95,3.95):
+    for dy in (-2.15,2.15):
+        a = (x+dx*1.024,y+dy*1.04,floor+.05)
+        b = (x+dx,y+dy,top-.30)
+        link_between('Splayed rectangular desk leg',a,b,.38,.47,iron)
+        box('Desk leg glide',(a[0],a[1],floor+.028),(.39,.49,.055),rubber,.012)
+    link_between('Welded side rail',(x+dx,y-2.15,top-.49),(x+dx,y+2.15,top-.49),.30,.23,iron)
+box('Rear drawer support',(x,y+2.25,top-.59),(7.85,.21,.31),iron,.022)
+box('Suspended shallow drawer',(x-2.52,y-1.07,top-.64),(2.74,2.75,.61),deskwood,.045)
+box('Drawer inset shadow gap',(x-2.52,y-2.44,top-.65),(2.64,.025,.48),iron,.013)
+box('Walnut drawer front',(x-2.52,y-2.48,top-.66),(2.59,.09,.435),deskwood,.026)
+box('Drawer finger pull',(x-2.52,y-2.55,top-.55),(.76,.08,.064),brass,.023)
+
+# Storage aligns with the back wall, beyond the existing shelves.
+cab = 20.4
+box('Wardrobe plinth',(cab,13.25,floor+.43),(7.80,5.32,.86),iron,.04)
+box('Wardrobe carcass',(cab,13.43,2.72),(8.18,5.75,18.86),upright_wood,.055)
+for dx in (-1.995,1.995):
+    box('Recess around wardrobe leaf',(cab+dx,10.52,2.73),(3.97,.10,18.23),iron,.02)
+    box('Vertical-grain wardrobe leaf',(cab+dx,10.40,2.73),(3.915,.17,18.17),upright_wood,.034)
+for dx in (-.27,.27):
+    for dz in (-.64,.64):
+        cylinder('Wardrobe handle standoff',(cab+dx,10.24,2.0+dz),.042,.16,brass).rotation_euler[0]=math.pi/2
+    cylinder('Wardrobe pull',(cab+dx,10.15,2.0),.035,1.39,brass)
+box('Room skirting', (21.95,16.29,floor+.31),(17.2,.24,.62),paint,.035)
+box('Room return wall',(27.4,3.1,6.1),(.25,26.8,27.4),paint,.015)
+box('Return wall skirting',(27.18,3.1,floor+.31),(.21,26.6,.62),paint,.033)
+
+# Tablet dimensions are 281.6 × 215.5 × 5.1 mm in landscape orientation.
+tablet = bpy.data.objects.new('iPad Pro 13-inch',None)
+collection.objects.link(tablet)
+tablet.location = (x+.15,y-.06,top+2.43)
+tablet.rotation_euler = (math.radians(-15),0,math.radians(-7))
+body = slab('Anodized unibody',
+            [(2.797,2.136,.151,.026),(2.816,2.155,.160,.016),
+             (2.816,2.155,.160,-.015),(2.801,2.140,.153,-.024)],alum,tablet)
+glass = material('Continuous anti-reflective cover glass',(.003,.003,.004),.22)
+bsdf = glass.node_tree.nodes.get('Principled BSDF')
+bsdf.inputs['Specular IOR Level'].default_value = .25
+movie = glass.node_tree.nodes.new('ShaderNodeTexImage')
+movie.name = 'Tablet playback'
+movie.extension = 'CLIP'
+movie.interpolation = 'Linear'
+glass.node_tree.links.new(movie.outputs['Color'],bsdf.inputs['Emission Color'])
+bsdf.inputs['Emission Strength'].default_value = .74
+
+# The border and the active panel share the same surface depth.
+border = material('Printed black mask on glass',(.003,.003,.004),.22)
+outer = rounded_loop(2.799,2.138,.150)
+inner = rounded_loop(2.641,1.981,.077)
+count = len(outer)
+vertices = [(a,-.026,b) for a,b in inner+outer]
+indices = [tuple(range(count))]
+indices += [(i,i+count,(i+1)%count+count,(i+1)%count) for i in range(count)]
+mesh = bpy.data.meshes.new('Rounded panel and mask')
+mesh.from_pydata(vertices,[],indices)
+mesh.update()
+panel = bpy.data.objects.new('Flush OLED and rounded bezel',mesh)
+collection.objects.link(panel)
+panel.parent = tablet
+mesh.materials.append(glass)
+mesh.materials.append(border)
+for face in list(mesh.polygons)[1:]:
+    face.material_index = 1
+uv = mesh.uv_layers.new(name='Display UV')
+for loop in mesh.loops:
+    a, _, b = mesh.vertices[loop.vertex_index].co
+    uv.data[loop.index].uv = (a/2.641+.5, (b/1.981)/.75+.5)
+
+bpy.context.view_layer.update()
+def fitted(obj, position):
+    obj.parent=tablet
+    obj.location=position
+    return obj
+
+fitted(box('FaceTime sensor under glass',(0,0,0),(.043,.003,.043),rubber,.019),(0,-.027,1.033))
+fitted(box('Volume up',(0,0,0),(.105,.021,.016),alum,.005),(-1.14,0,1.078))
+fitted(box('Volume down',(0,0,0),(.105,.021,.016),alum,.005),(-1.005,0,1.078))
+for side in (-1,1):
+    for i in range(12):
+        fitted(box('Speaker grille aperture',(0,0,0),(.002,.023,.010),rubber,.001),
+               (side*1.408,.005,.56+i*.021))
+usb_position = (1.409,0,0)
+fitted(box('USB-C port gasket',(0,0,0),(.003,.029,.096),rubber,.002),usb_position)
+fitted(box('USB-C plated connector',(0,0,0),(.057,.019,.075),alum,.005),(1.434,0,0))
+fitted(box('USB-C moulded plug',(0,0,0),(.127,.055,.104),rubber,.018),(1.51,0,0))
+fitted(box('Connector strain relief',(0,0,0),(.064,.039,.058),cord,.009),(1.598,0,0))
+
+# An articulated, weighted stand with visible pivot axles.
+bx, by = x+.21,y+.37
+foot = cylinder('Weighted stand base',(bx,by,top+.074),.75,.138,stand,.037)
+foot.scale.y = 1.28
+cylinder('Pedestal pivot socket',(bx,by+.21,top+.203),.177,.125,stand,.018)
+joints = [(bx,by+.21,top+.27),(bx,by+.40,top+.99),(bx,by+.19,top+1.48)]
+for a,b in zip(joints,joints[1:]):
+    link_between('Stand arm',a,b,.20,.115,stand)
+for joint in joints[1:]:
+    rot = cylinder('Hinge barrel',joint,.106,.236,stand)
+    rot.rotation_euler[1] = math.pi/2
+    axle = cylinder('Hinge axle',Vector(joint)+Vector((.12,0,0)),.062,.013,alum,.004)
+    axle.rotation_euler[1] = math.pi/2
+for dx in (-.72,.72):
+    fitted(box('Lower cradle pad',(0,0,0),(.14,.19,.10),rubber,.027),(dx,.012,-1.084))
+fitted(box('Stand padded backplate',(0,0,0),(.86,.094,.71),stand,.062),(0,.078,-.78))
+fitted(box('Cradle crossmember',(0,0,0),(1.57,.10,.085),stand,.027),(0,.08,-1.08))
+bpy.context.view_layer.update()
+plug = tablet.matrix_world @ Vector((1.63,0,0))
+relief = tablet.matrix_world @ Vector((1.76,0,-.017))
+tube('USB-C cable with tabletop slack',[plug,relief, (x+2.09,y-.08,top+2.02),
+    (x+2.22,y-.25,top+.92),(x+2.56,y-.58,top+.055),(x+3.22,y-.33,top+.020),
+    (x+3.61,y+.58,top+.022),(x+3.53,y+2.45,top+.023),
+    (x+3.70,y+2.83,top-.07),(x+3.71,y+2.96,top-.52),
+    (x+3.46,y+2.67,top-.99),(x+3.51,y+2.62,top-1.42)],.018,cord)
+
+# A lamp and a notebook give the desk a purpose and a visible source of warm light.
+lx, ly = x-3.12,y+1.43
+cylinder('Lamp weighted foot',(lx,ly,top+.078),.52,.15,iron,.024)
+tube('Lamp bent steel arm',[(lx,ly,top+.15),(lx,ly,top+2.89),
+     (lx-.07,ly-.28,top+3.52),(lx+.06,ly-.62,top+3.57)],.063,iron)
+shade_mat = material('Lamp shade ceramic coating',(.12,.084,.052),.36,.24,.005)
+bpy.ops.mesh.primitive_cone_add(vertices=72,radius1=.59,radius2=.36,depth=.52,
+                               end_fill_type='NOTHING',location=(lx+.10,ly-.67,top+3.39))
+shade = move_to_set(bpy.context.object,'Spun desk-lamp shade',shade_mat)
+for face in shade.data.polygons:
+    face.use_smooth = True
+shade.modifiers.new('Metal shade thickness','SOLIDIFY').thickness=.025
+cylinder('Lamp shade cap',(lx+.10,ly-.67,top+3.66),.363,.033,shade_mat)
+diffuser = material('Frosted lamp diffuser',(.7,.46,.25),.5)
+d = diffuser.node_tree.nodes.get('Principled BSDF')
+d.inputs['Emission Color'].default_value=(1,.56,.27,1)
+d.inputs['Emission Strength'].default_value=3
+cylinder('Recessed lamp diffuser',(lx+.10,ly-.67,top+3.19),.43,.045,diffuser)
+
+
+def area(name, loc, target, energy, size, color):
+    data = bpy.data.lights.new(name,'AREA')
+    data.energy=energy
+    data.shape='DISK'
+    data.size=size
+    data.color=color
+    obj=bpy.data.objects.new(name,data)
+    collection.objects.link(obj)
+    obj.location=loc
+    obj.rotation_euler=(Vector(target)-obj.location).to_track_quat('-Z','Y').to_euler()
+    return obj
+
+
+area('Light below lamp shade',(lx+.10,ly-.67,top+3.14),(lx+.56,ly-.95,top),24,.72,(1,.76,.52))
+area('Soft evening window spill',(22,-4.5,8.0),(16,2,1),315,7.5,(.83,.90,1))
+area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),130,8,(1,.77,.57))
+
+for n,z,mt in [('Linen notebook lower cover',.025,linen),('Notebook paper block',.091,paper),
+               ('Linen notebook upper cover',.157,linen)]:
+    note=box(n,(x-2.15,y-.84,top+z),(1.78,1.24,.035 if mt==linen else .096),mt,.032)
+    note.rotation_euler.z=math.radians(14)
+for i in range(10):
+    line=box('Layered paper edges',(x-2.15,y-.84,top+.049+i*.008),
+             (1.733,1.239,.0014),linen,.001)
+    line.rotation_euler.z=math.radians(14)
+pen=cylinder('Matte rollerball pen',(x-2.06,y-.73,top+.221),.049,1.40,iron,.014)
+pen.rotation_euler=(0,math.pi/2,math.radians(33))
+tip=cylinder('Pen clip collar',(x-2.48,y-1.002,top+.221),.052,.074,brass,.005)
+tip.rotation_euler=pen.rotation_euler
+
+# Continue the existing take with a pause, a pan, and a short push-in.
+cam=scene.camera
+scene.frame_set(648)
+previous=cam.rotation_euler.copy()
+for frame, location, aim, lens, fstop, roll in [
+    (681,(-1.53,-10.02,4.00),(1.55,.05,1.05),40,1.08,0),
+    (729,(1.40,-10.52,4.08),(6.55,1.15,1.07),37,1.6,-.011),
+    (776,(6.90,-10.08,4.28),(13.60,1.90,1.65),36,1.85,.009),
+    (825,(11.75,-8.85,4.02),(15.05,1.65,1.64),36,2.0,.006),
+    (875,(15.32,-6.90,3.91),(15.84,1.56,1.65),37,2.0,-.006),
+    (931,(17.64,-5.95,3.75),(16.08,1.49,1.73),39,2.15,-.003),
+    (960,(17.83,-5.69,3.71),(16.12,1.51,1.77),39,2.15,0),
+]:
+    cam.location=location
+    direction=Vector(aim)-cam.location
+    rot=direction.to_track_quat('-Z','Y').to_euler('XYZ',previous)
+    rot.z+=roll
+    cam.rotation_euler=rot
+    previous=rot
+    cam.data.lens=lens
+    cam.data.dof.focus_distance=direction.length
+    cam.data.dof.aperture_fstop=fstop
+    cam.keyframe_insert('location',frame=frame)
+    cam.keyframe_insert('rotation_euler',frame=frame)
+    cam.data.keyframe_insert('lens',frame=frame)
+    cam.data.dof.keyframe_insert('focus_distance',frame=frame)
+    cam.data.dof.keyframe_insert('aperture_fstop',frame=frame)
+scene.frame_set(648)
+cam.data.lens=40
+cam.data.keyframe_insert('lens',frame=648)
+scene.frame_start=0
+scene.frame_end=960
+
+if (base_dir/'laptop.mp4').exists():
+    image=bpy.data.images.load(str(base_dir/'laptop.mp4'),check_existing=True)
+    image.source='MOVIE'
+    image.filepath='//laptop.mp4'
+    movie.image=image
+    movie.image_user.frame_duration=image.frame_duration
+    movie.image_user.frame_start=750
+    movie.image_user.use_cyclic=True
+    movie.image_user.use_auto_refresh=True
+
+scene.frame_set(931)
+bpy.ops.wm.save_as_mainfile(filepath=str(base_dir/'room-tablet-v2.blend'),compress=True)
+

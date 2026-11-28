@@ -23,10 +23,11 @@ jobs:
           ffmpeg -v error -y -ss 4 -i laptop.mp4 -frames:v 1 laptop-frame.jpg
           ffmpeg -v error -y -ss 4 -i phone.mp4 -frames:v 1 phone-frame.jpg
       - name: Build and render preview
-        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 -P add_tablet_scene.py -P preview_tablet.py
+        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_tablet_v2.py
       - uses: actions/upload-artifact@v4
         with:
           name: tablet-room-preview
           path: preview/*.png
           retention-days: 7
+
 
