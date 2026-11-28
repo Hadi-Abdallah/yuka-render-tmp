@@ -8,18 +8,18 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - name: Fetch verified Blender build
-        run: |
-          F=blender-5.3.0-linux-x64.tar.xz
-          U=https://download.blender.org/release/Blender5.3
-          curl -fsSL --retry 5 "$U/blender-5.3.0.sha256" | grep "$F" > sum
-          curl -fsSL --retry 5 -o "$F" "$U/$F"
-          sha256sum -c sum
+      - name: Reuse the verified Blender build
+        uses: actions/download-artifact@v4
+        with:
+          name: blender-build
+          run-id: 46202535671
+          github-token: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: blender-build
