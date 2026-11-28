@@ -204,9 +204,9 @@ for face in curtain_mesh.polygons:
 curtain_obj.modifiers.new('Cloth thickness','SOLIDIFY').thickness=.018
 window_frame = material('Window frame warm off-white',(.43,.41,.36),.57,.05,.005)
 for wx in (13.39,18.70):
-    box('Window upright reveal',(wx,15.86,4.38),(.22,1.00,12.0),window_frame,.027)
-box('Window lower reveal',(16.045,15.83,-1.66),(5.48,1.13,.24),window_frame,.04)
-box('Window upper reveal',(16.045,15.84,10.37),(5.48,1.05,.27),window_frame,.024)
+    box('Window upright reveal',(wx,15.86,4.38),(.22,.17,12.0),window_frame,.027)
+box('Window lower reveal',(16.045,15.83,-1.66),(5.48,.18,.24),window_frame,.04)
+box('Window upper reveal',(16.045,15.84,10.37),(5.48,.18,.27),window_frame,.024)
 box('Room skirting', (21.95,16.29,floor+.31),(17.2,.24,.62),paint,.035)
 box('Room return wall',(27.4,3.1,6.1),(.25,26.8,27.4),paint,.015)
 box('Return wall skirting',(27.18,3.1,floor+.31),(.21,26.6,.62),paint,.033)
@@ -361,14 +361,14 @@ def import_prop(asset, select, pivot, destination, scale, angle):
     return transform
 
 
-chair_xy = (12.38,-2.85)
+chair_xy = (12.50,-1.04)
 import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_chair_01'),
             (0,0,0),(*chair_xy,floor),9.3,-13)
-notebook_center = (x-1.95,y-.39,top+.006)
+notebook_center = (x-1.70,y-.18,top+.006)
 import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
             notebook_center,8.2,12)
 import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
-            (x-1.43,y-.45,top+.157),10,32)
+            (x-1.18,y-.24,top+.157),10,32)
 import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
             (x-2.43,y-1.67,top+.004),10,-17)
 
@@ -431,7 +431,7 @@ for frame, location, aim, lens, fstop, roll in [
     (681,(-1.53,-10.02,4.00),(1.55,.05,1.05),40,1.08,0),
     (729,(1.40,-10.52,4.08),(6.55,1.15,1.07),37,1.6,-.011),
     (776,(6.90,-10.08,4.28),(13.60,1.90,1.65),36,1.85,.009),
-    (825,(10.6,-9.1,4.10),(14.85,1.35,1.46),35,2.0,.006),
+    (825,(11.35,-9.15,4.32),(15.20,1.51,1.40),35,2.0,.006),
     (875,(15.32,-6.90,3.91),(15.84,1.56,1.65),37,2.0,-.006),
     (931,(17.64,-5.95,3.75),(16.08,1.49,1.73),39,2.15,-.003),
     (960,(17.83,-5.69,3.71),(16.12,1.51,1.77),39,2.15,0),
