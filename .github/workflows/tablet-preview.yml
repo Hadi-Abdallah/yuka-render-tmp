@@ -10,7 +10,30 @@ permissions:
   contents: read
   actions: read
 jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Chromium screen recording
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          npx playwright install --with-deps chromium
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+      - name: Record the public carousel with tablet touch input
+        run: |
+          node capture_orbit.mjs
+          ffmpeg -hide_banner -loglevel error -y -sseof -8.65 -i tablet-capture/browser.webm -an -vf 'fps=24,setsar=1' -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart tablet.mp4
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x tablet.mp4)" = 1376x1032
+          ffprobe -v error -show_entries format=duration -of default=nw=1 tablet.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-tablet-screen
+          path: tablet.mp4
+          retention-days: 7
+          if-no-files-found: error
   render:
+    needs: capture
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -24,6 +47,9 @@ jobs:
           name: blender-build
           run-id: 46203632541
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-tablet-screen
       - name: Unpack and check Blender
         run: |
           tar xf blender-5.3.0-linux-x64.tar.xz
@@ -71,6 +97,7 @@ jobs:
           test "$(find rendered -name '[0-9][0-9][0-9][0-9].png' | wc -l)" -eq 138
           test -s rendered/01-room.png
           test -s rendered/02-tablet.png
+          test -s rendered/04-lamp.png
           ffmpeg -hide_banner -loglevel error -y -framerate 8 -i rendered/%04d.png -c:v libx264 -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24' -crf 18 -pix_fmt yuv420p -movflags +faststart rendered/03-camera.mp4
           ffprobe -v error -show_entries format=duration -of default=nw=1 rendered/03-camera.mp4
       - uses: actions/upload-artifact@v4
@@ -80,5 +107,6 @@ jobs:
             rendered/01-room.png
             rendered/02-tablet.png
             rendered/03-camera.mp4
+            rendered/04-lamp.png
           retention-days: 7
 

@@ -241,17 +241,9 @@ for node in nodes:
 movie = next(n for n in nodes if n.type == 'TEX_IMAGE')
 movie.name = 'Tablet playback'
 movie.extension = 'EXTEND'
-# Apply crop only to the video, leaving the original screen edge falloff in panel UV space.
+# Full-frame 4:3 live browser capture maps directly to the active display.
 coords = nodes.new('ShaderNodeTexCoord')
-crop_scale = nodes.new('ShaderNodeVectorMath')
-crop_scale.operation = 'MULTIPLY'
-crop_scale.inputs[1].default_value = (.77,.93,1)
-crop_offset = nodes.new('ShaderNodeVectorMath')
-crop_offset.operation = 'ADD'
-crop_offset.inputs[1].default_value = (.105,.0,0)
-links.new(coords.outputs['UV'],crop_scale.inputs[0])
-links.new(crop_scale.outputs['Vector'],crop_offset.inputs[0])
-links.new(crop_offset.outputs['Vector'],movie.inputs['Vector'])
+links.new(coords.outputs['UV'],movie.inputs['Vector'])
 
 # The last few millimetres dim gradually where the OLED meets the black mask.
 rim_shadow = nodes.new('ShaderNodeTexGradient')
@@ -283,7 +275,9 @@ for link in list(border_bsdf.inputs['Emission Strength'].links):
 border_bsdf.inputs['Emission Strength'].default_value = 0
 # The border and the active panel share the same surface depth.
 outer = rounded_loop(2.799,2.138,.150)
-inner = rounded_loop(2.641,1.981,.077)
+display_width = 2.641
+display_height = display_width * 3/4
+inner = rounded_loop(display_width,display_height,.077)
 count = len(outer)
 vertices = [(a,-.026,b) for a,b in inner+outer]
 indices = [tuple(range(count))]
@@ -301,7 +295,7 @@ for face in list(mesh.polygons)[1:]:
 uv = mesh.uv_layers.new(name='Display UV')
 for loop in mesh.loops:
     a, _, b = mesh.vertices[loop.vertex_index].co
-    uv.data[loop.index].uv = (a/2.641+.5,b/1.981+.5)
+    uv.data[loop.index].uv = (a/display_width+.5,b/display_height+.5)
 
 bpy.context.view_layer.update()
 def fitted(obj, position):
@@ -412,15 +406,66 @@ import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029
 import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
             (x-2.43,y-1.67,top+.004),10,-17)
 
-lx,ly = x-3.55,y+2.48
-lamp_transform = import_prop(
-    'desk_lamp_arm_01',lambda n:n.startswith('geo_'),(0,0,0),(lx,ly,top+.047),6.15,79)
-box('Steel angle clamp around rear desk edge',(lx,ly+.29,top-.185),(.47,.30,.47),iron,.035)
-box('Upper padded lamp foot',(lx,ly,top+.024),(.49,.41,.048),rubber,.022)
-box('Lower clamp pad',(lx,ly,top-.376),(.42,.39,.081),rubber,.022)
-tube('Lamp cord along the desk rear',[(lx,ly+.10,top+.34),(lx-.12,ly+.12,top+.06),
-     (lx-.26,ly+.17,top+.02),(lx-.64,ly+.26,top+.02),(lx-.73,ly+.38,top-.06),
-     (lx-.69,ly+.47,top-.50),(lx-.65,ly+.45,top-.99)],.023,cord)
+# A small household lamp with a stoneware base, woven shade, and stitched edging.
+lx, ly = x-3.25, y+1.68
+stoneware = material('Oatmeal glaze on thrown stoneware',(.36,.29,.205),.43,0,.010)
+glaze = stoneware.node_tree.nodes.get('Principled BSDF')
+glaze.inputs['Coat Weight'].default_value=.12
+glaze.inputs['Coat Roughness'].default_value=.35
+shade = material('Ivory linen over shade liner',(.57,.465,.337),.84,0,.016)
+shade_bsdf = shade.node_tree.nodes.get('Principled BSDF')
+shade_bsdf.inputs['Sheen Weight'].default_value=.21
+shade_bsdf.inputs['Emission Color'].default_value=(.98,.61,.34,1)
+shade_bsdf.inputs['Emission Strength'].default_value=.22
+binding = material('Folded linen shade binding',(.47,.382,.276),.87,0,.010)
+fitting = material('Dark patinated lamp hardware',(.135,.103,.072),.47,.51,.004)
+bulb = material('Frosted bulb glass',(.72,.59,.40),.42)
+bulb_bsdf = bulb.node_tree.nodes.get('Principled BSDF')
+bulb_bsdf.inputs['Emission Color'].default_value=(1,.66,.38,1)
+bulb_bsdf.inputs['Emission Strength'].default_value=2.6
+
+
+def turn_lamp_part(name, profile, mat):
+    steps=128
+    vertices=[]
+    for radius, height in profile:
+        for index in range(steps):
+            angle=math.tau*index/steps
+            vertices.append((lx+radius*math.cos(angle),ly+radius*math.sin(angle),top+height))
+    faces=[(j*steps+i,j*steps+(i+1)%steps,(j+1)*steps+(i+1)%steps,(j+1)*steps+i)
+           for j in range(len(profile)-1) for i in range(steps)]
+    mesh=bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices,[],faces)
+    mesh.update()
+    obj=bpy.data.objects.new(name,mesh)
+    collection.objects.link(obj)
+    mesh.materials.append(mat)
+    for face in mesh.polygons:
+        face.use_smooth=True
+    return obj
+
+
+turn_lamp_part('Thrown ceramic lamp base',
+    [(.015,.028),(.44,.028),(.50,.049),(.525,.11),(.536,.24),(.531,.39),(.51,.53),
+     (.466,.67),(.404,.79),(.328,.89),(.25,.978),(.177,1.062),(.146,1.117),(.139,1.18),(.015,1.18)],stoneware)
+cylinder('Lamp felt foot',(lx,ly,top+.022),.455,.043,rubber,.012)
+cylinder('Lamp threaded collar',(lx,ly,top+1.203),.123,.108,fitting,.010)
+cylinder('Lamp socket stem',(lx,ly,top+1.421),.062,.37,fitting,.006)
+cylinder('Insulated lamp socket',(lx,ly,top+1.655),.112,.128,rubber,.014)
+turn_lamp_part('Frosted bulb inside the shade',
+    [(.03,1.70),(.088,1.73),(.123,1.82),(.155,1.93),(.146,2.04),(.102,2.12),(.009,2.15)],bulb)
+lamp_shade=turn_lamp_part('Woven, slightly tapered lamp shade',
+    [(.910,1.63),(.905,1.66),(.824,2.07),(.736,2.56),(.72,2.643),(.719,2.66)],shade)
+lamp_shade.modifiers.new('Linen and inner liner thickness','SOLIDIFY').thickness=.022
+turn_lamp_part('Lower rolled shade hem',[(.908,1.627),(.924,1.643),(.923,1.673),(.907,1.688)],binding)
+turn_lamp_part('Upper rolled shade hem',[(.720,2.631),(.728,2.64),(.730,2.666),(.711,2.677)],binding)
+for angle in (0,math.tau/3,2*math.tau/3):
+    tube('Shade spider arm',[(lx,ly,top+2.588),
+          (lx+.40*math.cos(angle),ly+.40*math.sin(angle),top+2.601),
+          (lx+.705*math.cos(angle),ly+.705*math.sin(angle),top+2.646)],.013,fitting)
+tube('Cord from the ceramic base',[(lx,ly+.507,top+.115),(lx+.14,ly+.63,top+.026),
+     (lx+.53,ly+.65,top+.020),(lx+.82,ly+.94,top+.020),(lx+.67,ly+1.03,top-.065),
+     (lx+.67,ly+1.09,top-.57)],.019,cord)
 
 
 def area(name, loc, target, energy, size, color):
@@ -436,8 +481,7 @@ def area(name, loc, target, energy, size, color):
     return obj
 
 
-lamp_opening = lamp_transform @ Vector((-.196,-.131,.53))
-area('Incandescent task light inside shade',lamp_opening,(lx+.35,ly-1.04,top),65,.62,(1,.76,.53))
+area('Soft light below the woven shade',(lx,ly,top+1.64),(lx-.12,ly-.54,top),28,1.44,(1,.78,.57))
 area('Soft evening window spill',(23.2,-3.7,9.4),(16,2,1),220,10.5,(.90,.94,1))
 area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),116,8,(1,.81,.66))
 
@@ -497,7 +541,7 @@ scene.frame_start=0
 scene.frame_end=960
 
 for node, filename, start, loop in [
-    (movie, 'laptop.mp4', 750, True),
+    (movie, 'tablet.mp4', 776, False),
     (next(n for n in bpy.data.materials['lscreen'].node_tree.nodes if n.type=='TEX_IMAGE'), 'laptop.mp4', 0, False),
     (next(n for n in bpy.data.materials['pscreen'].node_tree.nodes if n.type=='TEX_IMAGE'), 'phone.mp4', 0, False),
 ]:
