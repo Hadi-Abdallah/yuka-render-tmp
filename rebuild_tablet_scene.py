@@ -282,10 +282,6 @@ for link in list(border_bsdf.inputs['Emission Strength'].links):
     border.node_tree.links.remove(link)
 border_bsdf.inputs['Emission Strength'].default_value = 0
 # The border and the active panel share the same surface depth.
-border = glass.copy()
-border.name = 'Printed black mask beneath the same cover glass'
-border_bsdf = border.node_tree.nodes.get('Principled BSDF')
-border_bsdf.inputs['Emission Strength'].default_value=0
 outer = rounded_loop(2.799,2.138,.150)
 inner = rounded_loop(2.641,1.981,.077)
 count = len(outer)
@@ -405,14 +401,14 @@ def import_prop(asset, select, pivot, destination, scale, angle):
     return transform
 
 
-chair_xy = (23.90,-.88)
+chair_xy = (23.90,-.36)
 import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_chair_01'),
             (0,0,0),(*chair_xy,floor),9.3,0)
-notebook_center = (x-1.70,y-.18,top+.006)
+notebook_center = (x-2.97,y-.24,top+.006)
 import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
             notebook_center,8.2,12)
 import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
-            (x-1.18,y-.24,top+.157),10,32)
+            (x-2.53,y-.27,top+.157),10,32)
 import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
             (x-2.43,y-1.67,top+.004),10,-17)
 
