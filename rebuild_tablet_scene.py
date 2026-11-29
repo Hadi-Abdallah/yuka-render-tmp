@@ -46,6 +46,51 @@ def material(name, color, roughness=.45, metallic=0, grain=0):
     return mat
 
 
+def scan_surface(mat, asset, uv_scale, tint, normal_strength):
+    """Apply a packed ambientCG surface in mesh UV space."""
+    nt = mat.node_tree
+    nodes, links = nt.nodes, nt.links
+    bsdf = nodes.get('Principled BSDF')
+    coords = nodes.new('ShaderNodeTexCoord')
+    repeat = nodes.new('ShaderNodeVectorMath')
+    repeat.operation = 'MULTIPLY'
+    repeat.inputs[1].default_value = (*uv_scale,1)
+    links.new(coords.outputs['UV'],repeat.inputs[0])
+
+    def texture(kind, is_data):
+        filename = f'{asset}_1K-JPG_{kind}.jpg'
+        file = base_dir/'detail-textures'/asset/filename
+        if not file.exists():
+            raise FileNotFoundError(file)
+        image = bpy.data.images.load(str(file),check_existing=True)
+        image.colorspace_settings.name = 'Non-Color' if is_data else 'sRGB'
+        image.pack()
+        node = nodes.new('ShaderNodeTexImage')
+        node.image = image
+        links.new(repeat.outputs['Vector'],node.inputs['Vector'])
+        return node
+
+    color = texture('Color', False)
+    tint_node = nodes.new('ShaderNodeMixRGB')
+    tint_node.blend_type = 'MULTIPLY'
+    tint_node.inputs[0].default_value = 1
+    tint_node.inputs[2].default_value = (*tint,1)
+    links.new(color.outputs['Color'],tint_node.inputs[1])
+    links.new(tint_node.outputs[0],bsdf.inputs['Base Color'])
+    rough = texture('Roughness', True)
+    range_node = nodes.new('ShaderNodeMapRange')
+    range_node.inputs['To Min'].default_value = .64
+    range_node.inputs['To Max'].default_value = .92
+    links.new(rough.outputs['Color'],range_node.inputs[0])
+    links.new(range_node.outputs[0],bsdf.inputs['Roughness'])
+    norm = texture('NormalGL', True)
+    normal = nodes.new('ShaderNodeNormalMap')
+    normal.inputs['Strength'].default_value = normal_strength
+    links.new(norm.outputs['Color'],normal.inputs['Color'])
+    links.new(normal.outputs[0],bsdf.inputs['Normal'])
+    return tint_node.outputs[0], normal.outputs[0]
+
+
 def bevel(obj, width):
     if width:
         mod = obj.modifiers.new('Edge highlight', 'BEVEL')
@@ -159,10 +204,42 @@ for dx in (-3.95,3.95):
         box('Desk leg glide',(a[0],a[1],floor+.028),(.39,.49,.055),rubber,.012)
     link_between('Welded side rail',(x+dx,y-2.15,top-.49),(x+dx,y+2.15,top-.49),.30,.23,iron)
 box('Rear drawer support',(x,y+2.25,top-.59),(7.85,.21,.31),iron,.022)
-box('Suspended shallow drawer',(x-2.52,y-1.07,top-.64),(2.74,2.75,.61),deskwood,.045)
-box('Drawer inset shadow gap',(x-2.52,y-2.44,top-.65),(2.64,.025,.48),iron,.013)
-box('Walnut drawer front',(x-2.52,y-2.48,top-.66),(2.59,.09,.435),deskwood,.026)
-box('Drawer finger pull',(x-2.52,y-2.55,top-.55),(.76,.08,.064),brass,.023)
+drawer_x = x-2.50
+drawer_face_y = y-2.67
+drawer_z = top-.83
+drawer_inside = bpy.data.materials['shelfw']
+rail_metal = material('Dark zinc drawer runners',(.115,.111,.102),.61,.58,.002)
+pull_metal = material('Satin aged bronze drawer pull',(.20,.145,.084),.38,.73,.0015)
+screw_metal = material('Blackened steel screw heads',(.081,.077,.070),.47,.78)
+for side in (-1,1):
+    dx = drawer_x + side * 1.29
+    box('Drawer cabinet cheek',(dx,y-1.03,drawer_z),(.17,2.88,.79),deskwood,.024)
+    box('Exposed fixed slide profile',(dx-side*.091,y-1.06,drawer_z-.11),(.07,2.61,.192),rail_metal,.017)
+    box('Drawer side wall',(drawer_x+side*1.155,y-1.43,drawer_z-.06),
+        (.129,2.37,.48),drawer_inside,.023)
+    for yy in (y-2.19,y-1.05,y-.08):
+        cyl=cylinder('Drawer-slide fastener',(dx-side*.13,yy,drawer_z-.11),.023,.017,screw_metal,.004)
+        cyl.rotation_euler[1]=math.pi/2
+box('Drawer lower dust panel',(drawer_x,y-1.03,drawer_z-.43),(2.72,2.88,.12),deskwood,.029)
+box('Drawer dark back wall',(drawer_x,y+.39,drawer_z),(2.62,.12,.78),drawer_inside,.016)
+box('Inset drawer birch bottom',(drawer_x,y-1.39,drawer_z-.31),(2.28,2.34,.098),drawer_inside,.021)
+box('Rear wall of the drawer tray',(drawer_x,y-.26,drawer_z-.067),(2.30,.114,.47),drawer_inside,.018)
+box('Black interior behind upper reveal',(drawer_x,drawer_face_y+.23,drawer_z+.345),
+    (2.35,.13,.20),iron,.007)
+box('Solid walnut slab drawer front',(drawer_x,drawer_face_y,drawer_z),
+    (2.42,.162,.654),deskwood,.019)
+# The grip is a single rounded casting, with visible clearance and two mount points.
+pull_z=drawer_z+.035
+for xx in (drawer_x-.525,drawer_x+.525):
+    fitting=cylinder('Bronze pull rosette',(xx,drawer_face_y-.083,pull_z),.086,.041,pull_metal,.012)
+    fitting.rotation_euler[0]=math.pi/2
+    screw=cylinder('Mounting stud below the grip',(xx,drawer_face_y-.107,pull_z-.041),
+                   .024,.012,screw_metal,.004)
+    screw.rotation_euler[0]=math.pi/2
+grip_points=[(drawer_x+dx,drawer_face_y+dy,pull_z)
+             for dx,dy in [(-.525,-.091),(-.53,-.17),(-.497,-.275),(-.364,-.327),
+                           (0,-.338),(.364,-.327),(.497,-.275),(.53,-.17),(.525,-.091)]]
+tube('Rounded bronze drawer grip',grip_points,.053,pull_metal)
 
 # Storage aligns with the back wall, beyond the existing shelves.
 cab = 23.15
@@ -399,25 +476,123 @@ chair_xy = (23.90,-.36)
 import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_chair_01'),
             (0,0,0),(*chair_xy,floor),9.3,0)
 notebook_center = (x-2.97,y-.24,top+.006)
-import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
-            notebook_center,8.2,12)
+book_transform=import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
+                           notebook_center,8.2,12)
 import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
-            (x-2.53,y-.27,top+.157),10,32)
+            (x-2.53,y-.27,top+.152),10,32)
 import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
             (x-2.43,y-1.67,top+.004),10,-17)
 
-# A small household lamp with a stoneware base, woven shade, and stitched edging.
+# The original binder's hardware stays, with independently shaped leaves on the paper block.
+rule_paper = material('Used ruled notepad paper scan',(.70,.66,.58),.83)
+fiber_color, _ = scan_surface(rule_paper,'Paper003',(1.18,1.85),(.85,.81,.73),.20)
+nt=rule_paper.node_tree
+pn, pl = nt.nodes, nt.links
+page_coords = pn.new('ShaderNodeTexCoord')
+page_uv = pn.new('ShaderNodeSeparateXYZ')
+pl.new(page_coords.outputs['UV'],page_uv.inputs[0])
+repeat_rule = pn.new('ShaderNodeMath')
+repeat_rule.operation='FLOORED_MODULO'
+repeat_rule.inputs[1].default_value=1/23
+pl.new(page_uv.outputs['Y'],repeat_rule.inputs[0])
+rule_gap = pn.new('ShaderNodeMath')
+rule_gap.operation='LESS_THAN'
+rule_gap.inputs[1].default_value=.00145
+pl.new(repeat_rule.outputs[0],rule_gap.inputs[0])
+blue_ink=pn.new('ShaderNodeMixRGB')
+blue_ink.inputs[2].default_value=(.258,.328,.381,1)
+pl.new(rule_gap.outputs[0],blue_ink.inputs[0])
+pl.new(fiber_color,blue_ink.inputs[1])
+pl.new(blue_ink.outputs[0],pn.get('Principled BSDF').inputs['Base Color'])
+under_page=material('Off-white unprinted paper edges',(.72,.67,.57),.87,0,.0014)
+
+
+def sheet_surface(u,v,level):
+    curl = .0035*u**6*(1-v)**8+.0016*u**4*v**7
+    ripple = .00050*math.sin(7*u+8*v)+.00031*math.sin(15*u+3*v)
+    px=.021+.122*u+.00065*math.sin(v*math.tau)*u**5
+    py=-.088+.176*v+.00075*math.sin(u*9)*(2*v-1)**5 + level*.00046
+    pz=.0136+level*.00017+curl+ripple
+    return book_transform @ Vector((px,py,pz))
+
+
+def paper_leaf(name, level, mat):
+    cols, rows = 26, 34
+    mesh=bpy.data.meshes.new(name)
+    vertices=[sheet_surface(i/cols,j/rows,level) for j in range(rows+1) for i in range(cols+1)]
+    faces=[(q,q+1,q+cols+2,q+cols+1)
+           for j in range(rows) for i in range(cols) for q in (j*(cols+1)+i,)]
+    mesh.from_pydata(vertices,[],faces)
+    mesh.update()
+    obj=bpy.data.objects.new(name,mesh)
+    collection.objects.link(obj)
+    mesh.materials.append(mat)
+    uv=mesh.uv_layers.new()
+    for loop in mesh.loops:
+        j,i=divmod(loop.vertex_index,cols+1)
+        uv.data[loop.index].uv=(i/cols,j/rows)
+    for face in mesh.polygons:
+        face.use_smooth=True
+    obj.modifiers.new('Real paper thickness','SOLIDIFY').thickness=.00105
+
+
+for i in (-3,-2,-1):
+    paper_leaf('Leaf edge below the open page',i,under_page)
+paper_leaf('Ruled top page with lifted corner',0,rule_paper)
+graphite = material('Worn graphite notes',(.105,.10,.088),.89)
+note_rng=random.Random(66)
+for row, chars in [(.79,7),(.72,9),(.655,6)]:
+    u=.18
+    for _ in range(chars):
+        width=note_rng.uniform(.026,.046)
+        points=[sheet_surface(u+width*f,row+note_rng.uniform(-.012,.017),0)+Vector((0,0,.0009))
+                for f in (0,.32,.64,1)]
+        tube('Small pencil shorthand',points,.00132,graphite)
+        u+=width+note_rng.uniform(.004,.018)
+for mark in [[(.15,.53),(.18,.515),(.224,.55)],[.18,.25,.34,.44,.51]]:
+    if isinstance(mark[0],tuple):
+        points=mark
+    else:
+        points=[(u,.505+note_rng.uniform(-.002,.003)) for u in mark]
+    tube('Pencil check mark and underline',
+         [sheet_surface(u,v,0)+Vector((0,0,.001)) for u,v in points],.0014,graphite)
+
+
+# A household lamp with stitched, translucent cloth around an actual interior light.
 lx, ly = x-3.25, y+1.68
-stoneware = material('Oatmeal glaze on thrown stoneware',(.36,.29,.205),.43,0,.010)
-glaze = stoneware.node_tree.nodes.get('Principled BSDF')
-glaze.inputs['Coat Weight'].default_value=.12
-glaze.inputs['Coat Roughness'].default_value=.35
-shade = material('Ivory linen over shade liner',(.57,.465,.337),.84,0,.016)
-shade_bsdf = shade.node_tree.nodes.get('Principled BSDF')
-shade_bsdf.inputs['Sheen Weight'].default_value=.21
-shade_bsdf.inputs['Emission Color'].default_value=(.98,.61,.34,1)
-shade_bsdf.inputs['Emission Strength'].default_value=.22
-binding = material('Folded linen shade binding',(.47,.382,.276),.87,0,.010)
+stoneware = material('Oatmeal glaze on thrown stoneware',(.34,.255,.155),.40,0,.009)
+stn = stoneware.node_tree.nodes
+stl = stoneware.node_tree.links
+glaze = stn.get('Principled BSDF')
+glaze.inputs['Coat Weight'].default_value=.19
+glaze.inputs['Coat Roughness'].default_value=.28
+clay_coordinates = stn.new('ShaderNodeTexCoord')
+clay_mottle=stn.new('ShaderNodeTexNoise')
+clay_mottle.inputs['Scale'].default_value=7.5
+clay_mottle.inputs['Detail'].default_value=3.2
+stl.new(clay_coordinates.outputs['Object'],clay_mottle.inputs['Vector'])
+clay_color=stn.new('ShaderNodeValToRGB')
+clay_color.color_ramp.elements[0].position=.22
+clay_color.color_ramp.elements[0].color=(.25,.191,.125,1)
+clay_color.color_ramp.elements[1].position=.78
+clay_color.color_ramp.elements[1].color=(.425,.353,.229,1)
+stl.new(clay_mottle.outputs['Fac'],clay_color.inputs['Fac'])
+stl.new(clay_color.outputs[0],glaze.inputs['Base Color'])
+shade = material('Scanned ivory linen and lamp shade liner',(.55,.47,.35),.86)
+cloth_color, cloth_normal = scan_surface(shade,'Fabric001',(7.5,1.55),(.94,.878,.77),.52)
+shade_nt = shade.node_tree
+shade_bsdf = shade_nt.nodes.get('Principled BSDF')
+shade_bsdf.inputs['Sheen Weight'].default_value=.22
+transmissive_cloth=shade_nt.nodes.new('ShaderNodeBsdfTranslucent')
+shade_nt.links.new(cloth_color,transmissive_cloth.inputs['Color'])
+shade_nt.links.new(cloth_normal,transmissive_cloth.inputs['Normal'])
+cloth_mix=shade_nt.nodes.new('ShaderNodeMixShader')
+cloth_mix.inputs[0].default_value=.29
+shade_nt.links.new(shade_bsdf.outputs[0],cloth_mix.inputs[1])
+shade_nt.links.new(transmissive_cloth.outputs[0],cloth_mix.inputs[2])
+shade_nt.links.new(cloth_mix.outputs[0],shade_nt.nodes.get('Material Output').inputs['Surface'])
+binding = material('Folded linen shade binding',(.47,.382,.276),.87,0,.009)
+binding_color, _ = scan_surface(binding,'Fabric001',(8.2,.095),(.84,.77,.66),.29)
 fitting = material('Dark patinated lamp hardware',(.135,.103,.072),.47,.51,.004)
 bulb = material('Frosted bulb glass',(.72,.59,.40),.42)
 bulb_bsdf = bulb.node_tree.nodes.get('Principled BSDF')
@@ -425,13 +600,14 @@ bulb_bsdf.inputs['Emission Color'].default_value=(1,.66,.38,1)
 bulb_bsdf.inputs['Emission Strength'].default_value=2.6
 
 
-def turn_lamp_part(name, profile, mat):
+def turn_lamp_part(name, profile, mat, handmade=0):
     steps=128
     vertices=[]
     for radius, height in profile:
         for index in range(steps):
             angle=math.tau*index/steps
-            vertices.append((lx+radius*math.cos(angle),ly+radius*math.sin(angle),top+height))
+            rad=radius*(1+handmade*(.42*math.sin(3*angle+.5*height)+.23*math.cos(5*angle-height)))
+            vertices.append((lx+rad*math.cos(angle),ly+rad*math.sin(angle),top+height))
     faces=[(j*steps+i,j*steps+(i+1)%steps,(j+1)*steps+(i+1)%steps,(j+1)*steps+i)
            for j in range(len(profile)-1) for i in range(steps)]
     mesh=bpy.data.meshes.new(name)
@@ -440,14 +616,20 @@ def turn_lamp_part(name, profile, mat):
     obj=bpy.data.objects.new(name,mesh)
     collection.objects.link(obj)
     mesh.materials.append(mat)
+    uv=mesh.uv_layers.new()
+    height_span=profile[-1][1]-profile[0][1]
     for face in mesh.polygons:
         face.use_smooth=True
+        for index in face.loop_indices:
+            j,i=divmod(mesh.loops[index].vertex_index,steps)
+            azimuth=1.0 if face.index%steps==steps-1 and i==0 else i/steps
+            uv.data[index].uv=(azimuth,(profile[j][1]-profile[0][1])/height_span)
     return obj
 
 
 turn_lamp_part('Thrown ceramic lamp base',
     [(.015,.028),(.44,.028),(.50,.049),(.525,.11),(.536,.24),(.531,.39),(.51,.53),
-     (.466,.67),(.404,.79),(.328,.89),(.25,.978),(.177,1.062),(.146,1.117),(.139,1.18),(.015,1.18)],stoneware)
+     (.466,.67),(.404,.79),(.328,.89),(.25,.978),(.177,1.062),(.146,1.117),(.139,1.18),(.015,1.18)],stoneware,.022)
 cylinder('Lamp felt foot',(lx,ly,top+.022),.455,.043,rubber,.012)
 cylinder('Lamp threaded collar',(lx,ly,top+1.203),.123,.108,fitting,.010)
 cylinder('Lamp socket stem',(lx,ly,top+1.421),.062,.37,fitting,.006)
@@ -455,14 +637,18 @@ cylinder('Insulated lamp socket',(lx,ly,top+1.655),.112,.128,rubber,.014)
 turn_lamp_part('Frosted bulb inside the shade',
     [(.03,1.70),(.088,1.73),(.123,1.82),(.155,1.93),(.146,2.04),(.102,2.12),(.009,2.15)],bulb)
 lamp_shade=turn_lamp_part('Woven, slightly tapered lamp shade',
-    [(.910,1.63),(.905,1.66),(.824,2.07),(.736,2.56),(.72,2.643),(.719,2.66)],shade)
-lamp_shade.modifiers.new('Linen and inner liner thickness','SOLIDIFY').thickness=.022
-turn_lamp_part('Lower rolled shade hem',[(.908,1.627),(.924,1.643),(.923,1.673),(.907,1.688)],binding)
-turn_lamp_part('Upper rolled shade hem',[(.720,2.631),(.728,2.64),(.730,2.666),(.711,2.677)],binding)
-for angle in (0,math.tau/3,2*math.tau/3):
-    tube('Shade spider arm',[(lx,ly,top+2.588),
-          (lx+.40*math.cos(angle),ly+.40*math.sin(angle),top+2.601),
-          (lx+.705*math.cos(angle),ly+.705*math.sin(angle),top+2.646)],.013,fitting)
+    [(.910,1.63),(.905,1.66),(.824,2.07),(.736,2.56),(.72,2.643),(.719,2.66)],shade,.009)
+lamp_shade.modifiers.new('Linen and inner liner thickness','SOLIDIFY').thickness=.012
+turn_lamp_part('Lower rolled shade hem',[(.908,1.640),(.916,1.652),(.917,1.672),(.908,1.681)],binding)
+turn_lamp_part('Upper rolled shade hem',[(.719,2.640),(.726,2.648),(.726,2.663),(.715,2.674)],binding)
+seam_angle=-.52
+tube('Small fabric join on the lamp shade',[(lx+rad*math.cos(seam_angle),ly+rad*math.sin(seam_angle),top+z)
+     for rad,z in [(.912,1.68),(.864,1.89),(.824,2.075),(.777,2.31),(.725,2.64)]],.0048,binding)
+for angle in (.62,.62+math.tau/3,.62+2*math.tau/3):
+    tube('Shade inner wire support',[(lx,ly,top+2.254),
+          (lx+.37*math.cos(angle),ly+.37*math.sin(angle),top+2.309),
+          (lx+.764*math.cos(angle),ly+.764*math.sin(angle),top+2.435)],.010,fitting)
+cylinder('Shade support to socket',(lx,ly,top+2.218),.043,.39,fitting,.006)
 tube('Cord from the ceramic base',[(lx,ly+.507,top+.115),(lx+.14,ly+.63,top+.026),
      (lx+.53,ly+.65,top+.020),(lx+.82,ly+.94,top+.020),(lx+.67,ly+1.03,top-.065),
      (lx+.67,ly+1.09,top-.57)],.019,cord)
@@ -481,7 +667,14 @@ def area(name, loc, target, energy, size, color):
     return obj
 
 
-area('Soft light below the woven shade',(lx,ly,top+1.64),(lx-.12,ly-.54,top),28,1.44,(1,.78,.57))
+inside=bpy.data.lights.new('Warm light inside the cloth shade','POINT')
+inside.energy=36
+inside.color=(1,.735,.51)
+inside.shadow_soft_size=.145
+bulb_light=bpy.data.objects.new('Warm light inside the cloth shade',inside)
+collection.objects.link(bulb_light)
+bulb_light.location=(lx,ly,top+1.975)
+area('Soft downward spill from the lampshade',(lx,ly,top+1.62),(lx-.10,ly-.42,top),13,1.31,(1,.80,.62))
 area('Soft evening window spill',(23.2,-3.7,9.4),(16,2,1),220,10.5,(.90,.94,1))
 area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),116,8,(1,.81,.66))
 
