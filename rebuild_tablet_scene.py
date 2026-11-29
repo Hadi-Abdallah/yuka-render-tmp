@@ -140,7 +140,7 @@ deskwood.node_tree.nodes.get('Principled BSDF').inputs['Coat Weight'].default_va
 upright_wood = bpy.data.materials['shelfv']
 iron = material('Powder coated graphite', (.055,.052,.049), .49, .28, .009)
 alum = material('Anodized Space Black', (.116,.118,.12), .38,.78,.0012)
-stand = material('Stand graphite powder coat', (.065,.067,.065),.59,.24,.004)
+folio = material('Used charcoal folio with fine grain', (.051,.054,.056),.66,0,.006)
 rubber = material('Soft graphite elastomer', (.024,.025,.027),.66,0,.003)
 cord = material('Charcoal woven cable jacket', (.047,.045,.043),.65,0,.004)
 brass = material('Blackened brass', (.28,.19,.095),.33,.75,.001)
@@ -214,34 +214,73 @@ box('Return wall skirting',(27.18,3.1,floor+.31),(.21,26.6,.62),paint,.033)
 # Tablet dimensions are 281.6 × 215.5 × 5.1 mm in landscape orientation.
 tablet = bpy.data.objects.new('iPad Pro 13-inch',None)
 collection.objects.link(tablet)
-tablet.location = (x+.15,y-.06,top+2.43)
+tablet.location = (x+.15,y-.06,top+1.105)
 tablet.rotation_euler = (math.radians(-15),0,math.radians(-7))
 body = slab('Anodized unibody',
             [(2.797,2.136,.151,.026),(2.816,2.155,.160,.016),
              (2.816,2.155,.160,-.015),(2.801,2.140,.153,-.024)],alum,tablet)
-glass = material('Continuous anti-reflective cover glass',(.002,.002,.003),.31)
-bsdf = glass.node_tree.nodes.get('Principled BSDF')
-bsdf.inputs['Specular IOR Level'].default_value = .15
-glass_noise = glass.node_tree.nodes.new('ShaderNodeTexNoise')
-glass_noise.inputs['Scale'].default_value = 7.5
-glass_noise.inputs['Detail'].default_value = 4
-glass_noise.inputs['Roughness'].default_value = .64
-glass_coords = glass.node_tree.nodes.new('ShaderNodeTexCoord')
-glass.node_tree.links.new(glass_coords.outputs['UV'],glass_noise.inputs['Vector'])
-glass_rough = glass.node_tree.nodes.new('ShaderNodeMapRange')
-glass_rough.inputs['From Min'].default_value=.31
-glass_rough.inputs['From Max'].default_value=.71
-glass_rough.inputs['To Min'].default_value=.265
-glass_rough.inputs['To Max'].default_value=.33
-glass.node_tree.links.new(glass_noise.outputs['Fac'],glass_rough.inputs[0])
-glass.node_tree.links.new(glass_rough.outputs[0],bsdf.inputs['Roughness'])
-movie = glass.node_tree.nodes.new('ShaderNodeTexImage')
-movie.name = 'Tablet playback'
-movie.extension = 'CLIP'
-movie.interpolation = 'Linear'
-glass.node_tree.links.new(movie.outputs['Color'],bsdf.inputs['Emission Color'])
-bsdf.inputs['Emission Strength'].default_value = .74
+# Inherit the proven laptop screen response, including the dark rim and off-axis dimming.
+glass = bpy.data.materials['lscreen'].copy()
+glass.name = 'Continuous anti-reflective cover glass'
+shaders = glass.node_tree
+nodes = shaders.nodes
+links = shaders.links
+bsdf = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+bsdf.inputs['Specular IOR Level'].default_value = .21
+for link in list(bsdf.inputs['Base Color'].links):
+    links.remove(link)
+bsdf.inputs['Base Color'].default_value = (.006,.007,.008,1)
+for node in nodes:
+    if node.type != 'MAP_RANGE':
+        continue
+    origin = node.inputs['Value'].links
+    if origin and origin[0].from_node.type == 'LAYER_WEIGHT':
+        node.inputs['To Min'].default_value = .47
+        node.inputs['To Max'].default_value = .29
 
+movie = next(n for n in nodes if n.type == 'TEX_IMAGE')
+movie.name = 'Tablet playback'
+movie.extension = 'EXTEND'
+# Apply crop only to the video, leaving the original screen edge falloff in panel UV space.
+coords = nodes.new('ShaderNodeTexCoord')
+crop_scale = nodes.new('ShaderNodeVectorMath')
+crop_scale.operation = 'MULTIPLY'
+crop_scale.inputs[1].default_value = (.77,.93,1)
+crop_offset = nodes.new('ShaderNodeVectorMath')
+crop_offset.operation = 'ADD'
+crop_offset.inputs[1].default_value = (.105,.0,0)
+links.new(coords.outputs['UV'],crop_scale.inputs[0])
+links.new(crop_scale.outputs['Vector'],crop_offset.inputs[0])
+links.new(crop_offset.outputs['Vector'],movie.inputs['Vector'])
+
+# The last few millimetres dim gradually where the OLED meets the black mask.
+rim_shadow = nodes.new('ShaderNodeTexGradient')
+rim_shadow.gradient_type = 'QUADRATIC_SPHERE'
+centered = nodes.new('ShaderNodeVectorMath')
+centered.operation = 'SUBTRACT'
+centered.inputs[1].default_value = (.5,.5,0)
+links.new(coords.outputs['UV'],centered.inputs[0])
+links.new(centered.outputs['Vector'],rim_shadow.inputs['Vector'])
+edge_softness = nodes.new('ShaderNodeMapRange')
+edge_softness.inputs['From Min'].default_value = .10
+edge_softness.inputs['From Max'].default_value = .20
+edge_softness.inputs['To Min'].default_value = .79
+edge_softness.inputs['To Max'].default_value = 1.0
+links.new(rim_shadow.outputs['Fac'],edge_softness.inputs['Value'])
+emission = bsdf.inputs['Emission Strength']
+existing = emission.links[0].from_socket
+dimmer = nodes.new('ShaderNodeMath')
+dimmer.operation = 'MULTIPLY'
+links.new(existing,dimmer.inputs[0])
+links.new(edge_softness.outputs[0],dimmer.inputs[1])
+links.new(dimmer.outputs[0],emission)
+
+border = glass.copy()
+border.name = 'Printed black mask beneath the same cover glass'
+border_bsdf = next(n for n in border.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+for link in list(border_bsdf.inputs['Emission Strength'].links):
+    border.node_tree.links.remove(link)
+border_bsdf.inputs['Emission Strength'].default_value = 0
 # The border and the active panel share the same surface depth.
 border = glass.copy()
 border.name = 'Printed black mask beneath the same cover glass'
@@ -266,7 +305,7 @@ for face in list(mesh.polygons)[1:]:
 uv = mesh.uv_layers.new(name='Display UV')
 for loop in mesh.loops:
     a, _, b = mesh.vertices[loop.vertex_index].co
-    uv.data[loop.index].uv = (a/2.641*.77+.49, (b/1.981)*.93+.465)
+    uv.data[loop.index].uv = (a/2.641+.5,b/1.981+.5)
 
 bpy.context.view_layer.update()
 def fitted(obj, position):
@@ -287,33 +326,38 @@ fitted(box('USB-C plated connector',(0,0,0),(.057,.019,.075),alum,.005),(1.434,0
 fitted(box('USB-C moulded plug',(0,0,0),(.127,.055,.104),rubber,.018),(1.51,0,0))
 fitted(box('Connector strain relief',(0,0,0),(.064,.039,.058),cord,.009),(1.598,0,0))
 
-# An articulated, weighted stand with visible pivot axles.
-bx, by = x+.21,y+.37
-foot = cylinder('Weighted stand base',(bx,by,top+.058),.75,.105,stand,.022)
-foot.scale.y = 1.17
-foot.scale.x = .89
-cylinder('Pedestal pivot socket',(bx,by+.21,top+.203),.177,.125,stand,.018)
-joints = [(bx,by+.21,top+.27),(bx,by+.40,top+.99),(bx,by+.19,top+1.48)]
-for a,b in zip(joints,joints[1:]):
-    link_between('Stand arm',a,b,.20,.115,stand)
-for joint in joints[1:]:
-    rot = cylinder('Hinge barrel',joint,.106,.236,stand)
-    rot.rotation_euler[1] = math.pi/2
-    axle = cylinder('Hinge axle',Vector(joint)+Vector((.12,0,0)),.062,.013,alum,.004)
-    axle.rotation_euler[1] = math.pi/2
-for dx in (-.72,.72):
-    fitted(box('Lower cradle pad',(0,0,0),(.14,.19,.10),rubber,.027),(dx,.012,-1.084))
-fitted(box('Stand padded backplate',(0,0,0),(.86,.094,.71),stand,.062),(0,.078,-.78))
-fitted(box('Cradle crossmember',(0,0,0),(1.57,.10,.085),stand,.027),(0,.08,-1.08))
+# Three thin panels fold behind the tablet into a low, everyday folio stand.
+fitted(slab('Folio back shell',
+            [(2.787,2.126,.15,.051),(2.804,2.142,.157,.043),
+             (2.804,2.142,.157,.025)],folio,tablet),(0,0,0))
+yaw = tablet.rotation_euler.z
+folio_basis = Matrix.Translation(Vector((tablet.location.x,tablet.location.y,top))) @ Matrix.Rotation(yaw,4,'Z')
+def folded_leaf(name, a, b, width):
+    a, b = (folio_basis @ Vector((0,*point)) for point in (a,b))
+    obj = link_between(name,a,b,width,.038,folio)
+    direction = (b-a).normalized()
+    local_x = Vector((math.cos(yaw),math.sin(yaw),0))
+    local_y = direction.cross(local_x)
+    obj.rotation_euler = Matrix((local_x,local_y,direction)).transposed().to_euler()
+    return obj
+
+contact = (-.28,.020)
+heel = (.99,.020)
+fold = (.12,1.09)
+folded_leaf('Folio bottom panel',contact,heel,2.68)
+folded_leaf('Folio rear panel',heel,fold,2.68)
+folded_leaf('Folio front return',fold,contact,2.68)
+for label, point in [('lower',contact),('rear',heel),('upper',fold)]:
+    py,pz=point
+    a=folio_basis@Vector((-1.33,py,pz))
+    b=folio_basis@Vector((1.33,py,pz))
+    tube('Folio fabric crease '+label,[a,b],.014,rubber)
+
 bpy.context.view_layer.update()
-mount = tablet.matrix_world @ Vector((0,.128,-.78))
-link_between('Stand head to padded backplate', joints[-1], mount, .17,.12,stand)
-swivel = cylinder('Stand head swivel',mount,.104,.12,stand)
-swivel.rotation_euler[0] = math.pi/2
 plug = tablet.matrix_world @ Vector((1.63,0,0))
 relief = tablet.matrix_world @ Vector((1.76,0,-.017))
-tube('USB-C cable with tabletop slack',[plug,relief, (x+2.09,y-.08,top+2.02),
-    (x+2.22,y-.25,top+.92),(x+2.56,y-.58,top+.055),(x+3.22,y-.33,top+.020),
+tube('USB-C cable with tabletop slack',[plug,relief,(x+2.15,y-.06,top+.87),
+    (x+2.26,y-.27,top+.37),(x+2.57,y-.56,top+.052),(x+3.22,y-.33,top+.020),
     (x+3.61,y+.58,top+.022),(x+3.53,y+2.45,top+.023),
     (x+3.70,y+2.83,top-.07),(x+3.71,y+2.96,top-.52),
     (x+3.46,y+2.67,top-.99),(x+3.51,y+2.62,top-1.42)],.018,cord)
@@ -361,9 +405,9 @@ def import_prop(asset, select, pivot, destination, scale, angle):
     return transform
 
 
-chair_xy = (12.50,-1.04)
+chair_xy = (23.90,-.88)
 import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_chair_01'),
-            (0,0,0),(*chair_xy,floor),9.3,-13)
+            (0,0,0),(*chair_xy,floor),9.3,0)
 notebook_center = (x-1.70,y-.18,top+.006)
 import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
             notebook_center,8.2,12)
@@ -431,10 +475,10 @@ for frame, location, aim, lens, fstop, roll in [
     (681,(-1.53,-10.02,4.00),(1.55,.05,1.05),40,1.08,0),
     (729,(1.40,-10.52,4.08),(6.55,1.15,1.07),37,1.6,-.011),
     (776,(6.90,-10.08,4.28),(13.60,1.90,1.65),36,1.85,.009),
-    (825,(11.35,-9.15,4.32),(15.20,1.51,1.40),35,2.0,.006),
-    (875,(15.32,-6.90,3.91),(15.84,1.56,1.65),37,2.0,-.006),
-    (931,(17.64,-5.95,3.75),(16.08,1.49,1.73),39,2.15,-.003),
-    (960,(17.83,-5.69,3.71),(16.12,1.51,1.77),39,2.15,0),
+    (825,(12.40,-13.10,4.90),(19.31,1.35,.65),29,2.0,.006),
+    (875,(16.12,-8.21,3.61),(16.38,1.54,.94),36,2.0,-.006),
+    (931,(17.64,-5.95,3.41),(16.08,1.49,.96),39,2.15,-.003),
+    (960,(17.83,-5.69,3.29),(16.12,1.51,1.00),39,2.15,0),
 ]:
     cam.location=location
     direction=Vector(aim)-cam.location
