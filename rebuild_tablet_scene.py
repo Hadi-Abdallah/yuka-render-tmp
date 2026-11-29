@@ -3,6 +3,7 @@ import random
 from pathlib import Path
 
 import bpy
+import bmesh
 from mathutils import Matrix, Vector
 
 scene = bpy.context.scene
@@ -430,6 +431,44 @@ tube('USB-C cable with tabletop slack',[plug,relief,(x+2.15,y-.06,top+.87),
     (x+3.46,y+2.67,top-.99),(x+3.51,y+2.62,top-1.42)],.018,cord)
 
 # Place independently textured, worn CC0 props using their real dimensions.
+def remove_blank_notebook_block(mesh, source_matrix):
+    """Keep the scanned case, rings, and dividers while replacing the paper block."""
+    bm=bmesh.new()
+    bm.from_mesh(mesh)
+    visited=set()
+    remove=[]
+    matched=0
+    for first in bm.verts:
+        if first in visited:
+            continue
+        visited.add(first)
+        pending=[first]
+        component=[]
+        while pending:
+            vertex=pending.pop()
+            component.append(vertex)
+            for edge in vertex.link_edges:
+                adjacent=edge.other_vert(vertex)
+                if adjacent not in visited:
+                    visited.add(adjacent)
+                    pending.append(adjacent)
+        if len(component)<100:
+            continue
+        points=[source_matrix@vertex.co for vertex in component]
+        xs=[point.x for point in points]
+        ys=[point.y for point in points]
+        if .0005<min(xs)<.002 and .137<max(xs)<.14 and min(ys)<-.092 and max(ys)>.092:
+            matched+=1
+            remove.extend(component)
+    if matched!=2:
+        bm.free()
+        raise RuntimeError(f'Expected two source paper meshes, found {matched}')
+    bmesh.ops.delete(bm,geom=remove,context='VERTS')
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+
 def import_prop(asset, select, pivot, destination, scale, angle):
     directory = base_dir/'room-assets'/asset
     asset_file = directory/(asset+'_1k.blend')
@@ -452,6 +491,8 @@ def import_prop(asset, select, pivot, destination, scale, angle):
         evaluated = original.evaluated_get(graph)
         matrix = evaluated.matrix_world.copy()
         model = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True, depsgraph=graph)
+        if asset=='binder_notebook':
+            remove_blank_notebook_block(model,matrix)
         obj = bpy.data.objects.new('Room prop | '+original.name, model)
         collection.objects.link(obj)
         obj.matrix_world = transform @ matrix
@@ -479,7 +520,7 @@ notebook_center = (x-2.97,y-.24,top+.006)
 book_transform=import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
                            notebook_center,8.2,12)
 import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
-            (x-2.53,y-.27,top+.152),10,32)
+            (x-1.79,y+1.34,top+.004),10,22)
 import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
             (x-2.43,y-1.67,top+.004),10,-17)
 
@@ -510,18 +551,27 @@ under_page=material('Off-white unprinted paper edges',(.72,.67,.57),.87,0,.0014)
 def sheet_surface(u,v,level):
     curl = .0035*u**6*(1-v)**8+.0016*u**4*v**7
     ripple = .00050*math.sin(7*u+8*v)+.00031*math.sin(15*u+3*v)
-    px=.021+.122*u+.00065*math.sin(v*math.tau)*u**5
-    py=-.088+.176*v+.00075*math.sin(u*9)*(2*v-1)**5 + level*.00046
-    pz=.0136+level*.00017+curl+ripple
+    px=.0011+.1378*u+.00065*math.sin(v*math.tau)*u**5
+    py=-.0935+.187*v+.00065*math.sin(u*9)*(2*v-1)**5 + .00039*math.sin(level*1.93)
+    pz=.0133+level*.000208+curl*max(.12,1+level*.022)+ripple
+    pz+=.00058*(1-u)**8
     return book_transform @ Vector((px,py,pz))
 
 
 def paper_leaf(name, level, mat):
-    cols, rows = 26, 34
+    cols, rows = (62,108) if level>=-1 else (28,58)
+    hole_positions=(-.0711,-.0546,-.0381,.0381,.0546,.0711)
     mesh=bpy.data.meshes.new(name)
     vertices=[sheet_surface(i/cols,j/rows,level) for j in range(rows+1) for i in range(cols+1)]
-    faces=[(q,q+1,q+cols+2,q+cols+1)
-           for j in range(rows) for i in range(cols) for q in (j*(cols+1)+i,)]
+    faces=[]
+    for j in range(rows):
+        for i in range(cols):
+            px=.0011+.1378*(i+.5)/cols
+            py=-.0935+.187*(j+.5)/rows
+            if any((px-.0045)**2+(py-hy)**2<.0024**2 for hy in hole_positions):
+                continue
+            q=j*(cols+1)+i
+            faces.append((q,q+1,q+cols+2,q+cols+1))
     mesh.from_pydata(vertices,[],faces)
     mesh.update()
     obj=bpy.data.objects.new(name,mesh)
@@ -536,8 +586,8 @@ def paper_leaf(name, level, mat):
     obj.modifiers.new('Real paper thickness','SOLIDIFY').thickness=.00105
 
 
-for i in (-3,-2,-1):
-    paper_leaf('Leaf edge below the open page',i,under_page)
+for i in range(-42,0):
+    paper_leaf(f'Paper stack leaf {i+43:02}',i,under_page)
 paper_leaf('Ruled top page with lifted corner',0,rule_paper)
 graphite = material('Worn graphite notes',(.105,.10,.088),.89)
 note_rng=random.Random(66)
@@ -583,6 +633,17 @@ cloth_color, cloth_normal = scan_surface(shade,'Fabric001',(7.5,1.55),(.94,.878,
 shade_nt = shade.node_tree
 shade_bsdf = shade_nt.nodes.get('Principled BSDF')
 shade_bsdf.inputs['Sheen Weight'].default_value=.22
+shade_bsdf.inputs['Emission Color'].default_value=(.89,.58,.31,1)
+height_coords=shade_nt.nodes.new('ShaderNodeTexCoord')
+height_axis=shade_nt.nodes.new('ShaderNodeSeparateXYZ')
+shade_nt.links.new(height_coords.outputs['UV'],height_axis.inputs[0])
+shade_glow=shade_nt.nodes.new('ShaderNodeValToRGB')
+shade_glow.color_ramp.elements[0].color=(.12,.12,.12,1)
+shade_glow.color_ramp.elements[1].color=(.055,.055,.055,1)
+shade_glow.color_ramp.elements.new(.43).color=(.39,.39,.39,1)
+shade_glow.color_ramp.interpolation='EASE'
+shade_nt.links.new(height_axis.outputs['Y'],shade_glow.inputs['Fac'])
+shade_nt.links.new(shade_glow.outputs[0],shade_bsdf.inputs['Emission Strength'])
 transmissive_cloth=shade_nt.nodes.new('ShaderNodeBsdfTranslucent')
 shade_nt.links.new(cloth_color,transmissive_cloth.inputs['Color'])
 shade_nt.links.new(cloth_normal,transmissive_cloth.inputs['Normal'])
@@ -634,8 +695,9 @@ cylinder('Lamp felt foot',(lx,ly,top+.022),.455,.043,rubber,.012)
 cylinder('Lamp threaded collar',(lx,ly,top+1.203),.123,.108,fitting,.010)
 cylinder('Lamp socket stem',(lx,ly,top+1.421),.062,.37,fitting,.006)
 cylinder('Insulated lamp socket',(lx,ly,top+1.655),.112,.128,rubber,.014)
-turn_lamp_part('Frosted bulb inside the shade',
+bulb_shell=turn_lamp_part('Frosted bulb inside the shade',
     [(.03,1.70),(.088,1.73),(.123,1.82),(.155,1.93),(.146,2.04),(.102,2.12),(.009,2.15)],bulb)
+bulb_shell.visible_shadow=False
 lamp_shade=turn_lamp_part('Woven, slightly tapered lamp shade',
     [(.910,1.63),(.905,1.66),(.824,2.07),(.736,2.56),(.72,2.643),(.719,2.66)],shade,.009)
 lamp_shade.modifiers.new('Linen and inner liner thickness','SOLIDIFY').thickness=.012
@@ -668,7 +730,7 @@ def area(name, loc, target, energy, size, color):
 
 
 inside=bpy.data.lights.new('Warm light inside the cloth shade','POINT')
-inside.energy=36
+inside.energy=42
 inside.color=(1,.735,.51)
 inside.shadow_soft_size=.145
 bulb_light=bpy.data.objects.new('Warm light inside the cloth shade',inside)
