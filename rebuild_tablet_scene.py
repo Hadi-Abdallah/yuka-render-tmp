@@ -504,11 +504,11 @@ def open_book_surface(u,v,leaf):
     yy=(v-.5)*book_length
     t=abs(2*u-1)
     if leaf<0:
-        depth=.002+.039*math.exp(-18*abs(xx))+.012*t**4
+        depth=.002+.033*math.exp(-(xx/.19)**2)*(.51+.49*math.sin(v*math.pi))+.012*t**4
         depth+=.043*u**16*(1-v)**13
     else:
         depth=.008+leaf*.00114
-        arch=.070*(.58+leaf/72)*math.exp(-11*abs(xx))
+        arch=.061*(.58+leaf/72)*math.exp(-(xx/.23)**2)*(.52+.48*math.sin(v*math.pi))
         deck=.013*(1-t)*(.40+.60*math.sin(v*math.pi))
         flipped=(.049+.027*leaf/24)*u**17*(1-v)**13
         depth+=arch+deck+flipped
@@ -558,19 +558,19 @@ for center in (.244,.754):
 import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
             (14.12,2.06,top+.004),10,22)
 import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
-            (14.24,-.96,top+.004),10,-5)
+            (15.48,-.56,top+.004),10,77)
 
 # Preview the notebook with broad indirect room light and no desk lamp.
 window_source=bpy.data.lights.new('Low reflected light from the near side of the room','AREA')
 window_source.shape='RECTANGLE'
 window_source.size=7.5
 window_source.size_y=9.0
-window_source.energy=156
-window_source.color=(.94,.965,1)
+window_source.energy=238
+window_source.color=(1,.962,.905)
 window_light=bpy.data.objects.new('Low reflected light from the near side of the room',window_source)
 collection.objects.link(window_light)
-window_light.location=(19.2,-14.5,8.25)
-window_light.rotation_euler=(Vector((15.7,1.3,.2))-window_light.location).to_track_quat('-Z','Y').to_euler()
+window_light.location=(16.9,-8.5,8.6)
+window_light.rotation_euler=(Vector((15.0,1.3,.2))-window_light.location).to_track_quat('-Z','Y').to_euler()
 
 # Dust is sparse and concentrated near the back edge and feet, away from hand contact.
 rng = random.Random(142)

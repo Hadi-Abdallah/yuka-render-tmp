@@ -38,6 +38,6 @@ def render(name):
 scene.render.use_persistent_data=True
 viewpoint(924,(11.48,-7.33,4.06),(14.70,1.13,.67),33,3.15)
 render('01-desk-and-tablet')
-viewpoint(931,(11.76,-3.45,3.81),(13.41,.22,-.22),37,4.25)
+viewpoint(931,(11.76,-3.45,3.81),(13.39,.22,-.22),31,4.25)
 render('02-pedia-open')
 
