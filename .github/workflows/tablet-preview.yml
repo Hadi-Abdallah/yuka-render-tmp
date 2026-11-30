@@ -10,112 +10,39 @@ permissions:
   contents: read
   actions: read
 jobs:
-  prepare-textures:
+  notebook-review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Acquire licensed linen and paper scans from ambientCG
-        run: |
-          set -eu
-          for material in Fabric001 Paper003; do
-            mkdir -p "detail-textures/$material"
-            stem="${material}_1K-JPG"
-            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 15 --max-time 120 "https://ambientcg.com/get?file=$stem.zip" -o "$stem.zip"
-            unzip -q "$stem.zip" "$stem"_Color.jpg "$stem"_Roughness.jpg "$stem"_NormalGL.jpg -d "detail-textures/$material"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desk-detail-materials
-          path: detail-textures/
-          retention-days: 7
-          if-no-files-found: error
-  render:
-    needs: prepare-textures
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0,1,2,3,4,5,6,7,8,9,stills,details]
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: blender-build
-          run-id: 46203632541
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
+      - name: Download the approved tablet screen recording
+        uses: actions/download-artifact@v4
         with:
           name: orbit-tablet-screen
           run-id: 46206385509
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: desk-detail-materials
-          path: detail-textures
-      - name: Unpack and check Blender
+      - name: Fetch room props
+        run: python fetch_room_assets.py room-assets
+      - name: Download and verify Blender
         run: |
-          tar xf blender-5.3.0-linux-x64.tar.xz
-          ./blender-5.3.0-linux-x64/blender --version
-      - name: Render motion
-        if: matrix.shard != 'stills' && matrix.shard != 'details'
-        env:
-          RENDER_SHARD: ${{ matrix.shard }}
-        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_motion.py
-      - name: Install FFmpeg for stills
-        if: matrix.shard == 'stills' || matrix.shard == 'details'
-        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
-      - name: Render stills
-        if: matrix.shard == 'stills' || matrix.shard == 'details'
-        env:
-          STILL_GROUP: ${{ matrix.shard }}
-        run: |
-          ffmpeg -v error -y -ss 4 -i laptop.mp4 -frames:v 1 laptop-frame.jpg
-          ffmpeg -v error -y -ss 4 -i phone.mp4 -frames:v 1 phone-frame.jpg
-          ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_tablet_v2.py
-      - name: Collect render outputs
-        run: |
-          mkdir deliver
-          mkdir -p motion preview
-          find motion preview -type f -name '*.png' -exec cp {} deliver/ ';'
-          test -n "$(ls -A deliver)"
+          file=blender-5.3.0-linux-x64.tar.xz
+          version=Blender5.3
+          sha=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
+          ok=0
+          for host in https://download.blender.org https://mirror.clarkson.edu/blender https://mirror.blender.org; do
+            if curl -fsSL --retry 1 --retry-all-errors --connect-timeout 15 --max-time 210 "$host/release/$version/$file" -o "$file" && printf '%s  %s\n' "$sha" "$file" | sha256sum -c -; then
+              ok=1
+              break
+            fi
+          done
+          test "$ok" -eq 1
+          tar xf "$file"
+      - name: Render the notebook and room light
+        run: ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py -P render_pedia_review.py
       - uses: actions/upload-artifact@v4
         with:
-          name: raw-${{ matrix.shard }}
-          path: deliver/
-          retention-days: 2
-          compression-level: 0
-          if-no-files-found: error
-  assemble:
-    needs: render
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: raw-*
-          path: rendered
-          merge-multiple: true
-      - name: Install FFmpeg
-        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
-      - name: Encode camera review
-        run: |
-          test "$(find rendered -name '[0-9][0-9][0-9][0-9].png' | wc -l)" -eq 138
-          test -s rendered/01-room.png
-          test -s rendered/02-tablet.png
-          test -s rendered/04-lamp.png
-          test -s rendered/05-drawer.png
-          test -s rendered/06-paper.png
-          ffmpeg -hide_banner -loglevel error -y -framerate 8 -i rendered/%04d.png -c:v libx264 -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24' -crf 18 -pix_fmt yuv420p -movflags +faststart rendered/03-camera.mp4
-          ffprobe -v error -show_entries format=duration -of default=nw=1 rendered/03-camera.mp4
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tablet-room-review
-          path: |
-            rendered/01-room.png
-            rendered/02-tablet.png
-            rendered/03-camera.mp4
-            rendered/04-lamp.png
-            rendered/05-drawer.png
-            rendered/06-paper.png
+          name: pedia-room-stills
+          path: notebook-review/*.png
           retention-days: 7
+          if-no-files-found: error
 

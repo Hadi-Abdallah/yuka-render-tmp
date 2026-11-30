@@ -3,7 +3,6 @@ import random
 from pathlib import Path
 
 import bpy
-import bmesh
 from mathutils import Matrix, Vector
 
 scene = bpy.context.scene
@@ -45,51 +44,6 @@ def material(name, color, roughness=.45, metallic=0, grain=0):
         links.new(noise.outputs['Fac'], bump.inputs['Height'])
         links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
     return mat
-
-
-def scan_surface(mat, asset, uv_scale, tint, normal_strength):
-    """Apply a packed ambientCG surface in mesh UV space."""
-    nt = mat.node_tree
-    nodes, links = nt.nodes, nt.links
-    bsdf = nodes.get('Principled BSDF')
-    coords = nodes.new('ShaderNodeTexCoord')
-    repeat = nodes.new('ShaderNodeVectorMath')
-    repeat.operation = 'MULTIPLY'
-    repeat.inputs[1].default_value = (*uv_scale,1)
-    links.new(coords.outputs['UV'],repeat.inputs[0])
-
-    def texture(kind, is_data):
-        filename = f'{asset}_1K-JPG_{kind}.jpg'
-        file = base_dir/'detail-textures'/asset/filename
-        if not file.exists():
-            raise FileNotFoundError(file)
-        image = bpy.data.images.load(str(file),check_existing=True)
-        image.colorspace_settings.name = 'Non-Color' if is_data else 'sRGB'
-        image.pack()
-        node = nodes.new('ShaderNodeTexImage')
-        node.image = image
-        links.new(repeat.outputs['Vector'],node.inputs['Vector'])
-        return node
-
-    color = texture('Color', False)
-    tint_node = nodes.new('ShaderNodeMixRGB')
-    tint_node.blend_type = 'MULTIPLY'
-    tint_node.inputs[0].default_value = 1
-    tint_node.inputs[2].default_value = (*tint,1)
-    links.new(color.outputs['Color'],tint_node.inputs[1])
-    links.new(tint_node.outputs[0],bsdf.inputs['Base Color'])
-    rough = texture('Roughness', True)
-    range_node = nodes.new('ShaderNodeMapRange')
-    range_node.inputs['To Min'].default_value = .64
-    range_node.inputs['To Max'].default_value = .92
-    links.new(rough.outputs['Color'],range_node.inputs[0])
-    links.new(range_node.outputs[0],bsdf.inputs['Roughness'])
-    norm = texture('NormalGL', True)
-    normal = nodes.new('ShaderNodeNormalMap')
-    normal.inputs['Strength'].default_value = normal_strength
-    links.new(norm.outputs['Color'],normal.inputs['Color'])
-    links.new(normal.outputs[0],bsdf.inputs['Normal'])
-    return tint_node.outputs[0], normal.outputs[0]
 
 
 def bevel(obj, width):
@@ -190,7 +144,6 @@ folio = material('Used charcoal folio with fine grain', (.051,.054,.056),.66,0,.
 rubber = material('Soft graphite elastomer', (.024,.025,.027),.66,0,.003)
 cord = material('Charcoal woven cable jacket', (.047,.045,.043),.65,0,.004)
 brass = material('Blackened brass', (.28,.19,.095),.33,.75,.001)
-paper = material('Warm natural paper', (.61,.57,.49),.8,0,.002)
 linen = material('Taupe linen', (.33,.285,.23), .85,0,.014)
 paint = bpy.data.materials['plaster']
 
@@ -431,44 +384,6 @@ tube('USB-C cable with tabletop slack',[plug,relief,(x+2.15,y-.06,top+.87),
     (x+3.46,y+2.67,top-.99),(x+3.51,y+2.62,top-1.42)],.018,cord)
 
 # Place independently textured, worn CC0 props using their real dimensions.
-def remove_blank_notebook_block(mesh, source_matrix):
-    """Keep the scanned case, rings, and dividers while replacing the paper block."""
-    bm=bmesh.new()
-    bm.from_mesh(mesh)
-    visited=set()
-    remove=[]
-    matched=0
-    for first in bm.verts:
-        if first in visited:
-            continue
-        visited.add(first)
-        pending=[first]
-        component=[]
-        while pending:
-            vertex=pending.pop()
-            component.append(vertex)
-            for edge in vertex.link_edges:
-                adjacent=edge.other_vert(vertex)
-                if adjacent not in visited:
-                    visited.add(adjacent)
-                    pending.append(adjacent)
-        if len(component)<100:
-            continue
-        points=[source_matrix@vertex.co for vertex in component]
-        xs=[point.x for point in points]
-        ys=[point.y for point in points]
-        if .0005<min(xs)<.002 and .137<max(xs)<.14 and min(ys)<-.092 and max(ys)>.092:
-            matched+=1
-            remove.extend(component)
-    if matched!=2:
-        bm.free()
-        raise RuntimeError(f'Expected two source paper meshes, found {matched}')
-    bmesh.ops.delete(bm,geom=remove,context='VERTS')
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.update()
-
-
 def import_prop(asset, select, pivot, destination, scale, angle):
     directory = base_dir/'room-assets'/asset
     asset_file = directory/(asset+'_1k.blend')
@@ -491,8 +406,6 @@ def import_prop(asset, select, pivot, destination, scale, angle):
         evaluated = original.evaluated_get(graph)
         matrix = evaluated.matrix_world.copy()
         model = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True, depsgraph=graph)
-        if asset=='binder_notebook':
-            remove_blank_notebook_block(model,matrix)
         obj = bpy.data.objects.new('Room prop | '+original.name, model)
         collection.objects.link(obj)
         obj.matrix_world = transform @ matrix
@@ -516,229 +429,148 @@ def import_prop(asset, select, pivot, destination, scale, angle):
 chair_xy = (23.90,-.36)
 import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_chair_01'),
             (0,0,0),(*chair_xy,floor),9.3,0)
-notebook_center = (x-2.97,y-.24,top+.006)
-book_transform=import_prop('binder_notebook',lambda n:n=='binder_notebook',(.025,0,-.002),
-                           notebook_center,8.2,12)
-import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
-            (x-1.79,y+1.34,top+.004),10,22)
-import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
-            (x-2.43,y-1.67,top+.004),10,-17)
+# Pedia school exercise book: 16.5 x 21.5 cm soft green cover, 48 thin leaves.
+# This is an open, folded booklet with a center seam and two wire staples.
+book_width=3.30
+book_length=2.15
+book_angle=math.radians(-11)
+book_matrix=Matrix.Translation(Vector((13.41,.16,top+.003))) @ Matrix.Rotation(book_angle,4,'Z')
+cover=material('Pedia green marbled card cover',(.27,.38,.151),.68,0,.002)
+cvnt=cover.node_tree
+cvn,cvl=cvnt.nodes,cvnt.links
+cc=cvn.new('ShaderNodeTexCoord')
+marble=cvn.new('ShaderNodeTexNoise')
+marble.inputs['Scale'].default_value=29
+marble.inputs['Detail'].default_value=4.1
+marble.inputs['Roughness'].default_value=.74
+cvl.new(cc.outputs['Object'],marble.inputs['Vector'])
+green=cvn.new('ShaderNodeValToRGB')
+green.color_ramp.elements[0].color=(.20,.294,.115,1)
+green.color_ramp.elements[1].color=(.45,.55,.267,1)
+green.color_ramp.elements[0].position=.14
+green.color_ramp.elements[1].position=.88
+cvl.new(marble.outputs['Fac'],green.inputs['Fac'])
+cvl.new(green.outputs['Color'],cvn.get('Principled BSDF').inputs['Base Color'])
 
-# The original binder's hardware stays, with independently shaped leaves on the paper block.
-rule_paper = material('Used ruled notepad paper scan',(.70,.66,.58),.83)
-fiber_color, _ = scan_surface(rule_paper,'Paper003',(1.18,1.85),(.85,.81,.73),.20)
-nt=rule_paper.node_tree
-pn, pl = nt.nodes, nt.links
-page_coords = pn.new('ShaderNodeTexCoord')
-page_uv = pn.new('ShaderNodeSeparateXYZ')
-pl.new(page_coords.outputs['UV'],page_uv.inputs[0])
-repeat_rule = pn.new('ShaderNodeMath')
-repeat_rule.operation='FLOORED_MODULO'
-repeat_rule.inputs[1].default_value=1/23
-pl.new(page_uv.outputs['Y'],repeat_rule.inputs[0])
-rule_gap = pn.new('ShaderNodeMath')
-rule_gap.operation='LESS_THAN'
-rule_gap.inputs[1].default_value=.00145
-pl.new(repeat_rule.outputs[0],rule_gap.inputs[0])
-blue_ink=pn.new('ShaderNodeMixRGB')
-blue_ink.inputs[2].default_value=(.258,.328,.381,1)
-pl.new(rule_gap.outputs[0],blue_ink.inputs[0])
-pl.new(fiber_color,blue_ink.inputs[1])
-pl.new(blue_ink.outputs[0],pn.get('Principled BSDF').inputs['Base Color'])
-under_page=material('Off-white unprinted paper edges',(.72,.67,.57),.87,0,.0014)
+paper=material('Thin school notebook paper',(.76,.747,.705),.76,0,.0007)
+pn,pl=paper.node_tree.nodes,paper.node_tree.links
+coords=pn.new('ShaderNodeTexCoord')
+split=pn.new('ShaderNodeSeparateXYZ')
+pl.new(coords.outputs['UV'],split.inputs[0])
+def math_node(operation,first,second):
+    node=pn.new('ShaderNodeMath')
+    node.operation=operation
+    for i,value in enumerate((first,second)):
+        if isinstance(value,(float,int)):
+            node.inputs[i].default_value=value
+        else:
+            pl.new(value,node.inputs[i])
+    return node.outputs[0]
+def paper_line(axis,interval,width):
+    phase=math_node('FLOORED_MODULO',math_node('ADD',axis,interval/2),interval)
+    return math_node('LESS_THAN',math_node('ABSOLUTE',math_node('SUBTRACT',phase,interval/2),0),width)
+def ink_overlay(background,color,opacity):
+    node=pn.new('ShaderNodeMixRGB')
+    if isinstance(background,tuple):
+        node.inputs[1].default_value=background
+    else:
+        pl.new(background,node.inputs[1])
+    node.inputs[2].default_value=(*color,1)
+    pl.new(opacity,node.inputs[0])
+    return node.outputs[0]
+
+# French school ruling is in physical units: 8 mm main grid, 2 mm guides.
+local_x=math_node('MULTIPLY',split.outputs['X'],book_width)
+local_y=math_node('MULTIPLY',split.outputs['Y'],book_length)
+page_x=math_node('FLOORED_MODULO',local_x,book_width/2)
+xmask=math_node('MULTIPLY',math_node('GREATER_THAN',page_x,.104),math_node('LESS_THAN',page_x,1.56))
+ymask=math_node('MULTIPLY',math_node('GREATER_THAN',local_y,.137),math_node('LESS_THAN',local_y,2.012))
+printed=math_node('MULTIPLY',xmask,ymask)
+thin_blue=paper_line(local_y,.020,.00058)
+heavy_blue=math_node('MAXIMUM',paper_line(local_y,.080,.0009),paper_line(page_x,.080,.00054))
+margin=math_node('LESS_THAN',math_node('ABSOLUTE',math_node('SUBTRACT',page_x,.217),0),.00130)
+base=(.77,.756,.712,1)
+ink=ink_overlay(base,(.315,.414,.527),math_node('MULTIPLY',math_node('MULTIPLY',thin_blue,printed),.28))
+ink=ink_overlay(ink,(.289,.322,.456),math_node('MULTIPLY',math_node('MULTIPLY',heavy_blue,printed),.44))
+ink=ink_overlay(ink,(.61,.288,.312),math_node('MULTIPLY',math_node('MULTIPLY',margin,ymask),.63))
+pl.new(ink,pn.get('Principled BSDF').inputs['Base Color'])
+paper_edges=[material(f'Page edge off-white variation {i+1}',(v,v*.984,v*.936),.81,0,.0006)
+             for i,v in enumerate((.73,.75,.76,.74,.77))]
+wire=material('Dull zinc of the two small binding staples',(.37,.37,.35),.46,.68)
 
 
-def sheet_surface(u,v,level):
-    curl = .0035*u**6*(1-v)**8+.0016*u**4*v**7
-    ripple = .00050*math.sin(7*u+8*v)+.00031*math.sin(15*u+3*v)
-    px=.0011+.1378*u+.00065*math.sin(v*math.tau)*u**5
-    py=-.0935+.187*v+.00065*math.sin(u*9)*(2*v-1)**5 + .00039*math.sin(level*1.93)
-    pz=.0133+level*.000208+curl*max(.12,1+level*.022)+ripple
-    pz+=.00058*(1-u)**8
-    return book_transform @ Vector((px,py,pz))
+def open_book_surface(u,v,leaf):
+    xx=(u-.5)*book_width
+    yy=(v-.5)*book_length
+    t=abs(2*u-1)
+    if leaf<0:
+        depth=.002+.039*math.exp(-18*abs(xx))+.012*t**4
+        depth+=.043*u**16*(1-v)**13
+    else:
+        depth=.008+leaf*.00114
+        arch=.070*(.58+leaf/72)*math.exp(-11*abs(xx))
+        deck=.013*(1-t)*(.40+.60*math.sin(v*math.pi))
+        flipped=(.049+.027*leaf/24)*u**17*(1-v)**13
+        depth+=arch+deck+flipped
+        depth+=.00125*math.sin(8*v+11*u)+.00055*math.cos(21*v+leaf*.22)
+        xx*=.986
+        yy*=.978
+        yy+=.0046*math.sin(leaf*1.97)*t
+        xx+=.0041*math.sin(leaf*.88)*(2*u-1)*t**5
+    if leaf<0:
+        depth+=.0049*(1-u)**14*v**16
+    return book_matrix@Vector((xx,yy,depth))
 
 
-def paper_leaf(name, level, mat):
-    cols, rows = (62,108) if level>=-1 else (28,58)
-    hole_positions=(-.0711,-.0546,-.0381,.0381,.0546,.0711)
+def book_layer(name,leaf,mat,thickness):
+    cols,rows=(62,44) if leaf in (-1,23) else (30,19)
+    vertices=[open_book_surface(i/cols,j/rows,leaf) for j in range(rows+1) for i in range(cols+1)]
+    quads=[(k,k+1,k+cols+2,k+cols+1)
+           for j in range(rows) for i in range(cols) for k in (j*(cols+1)+i,)]
     mesh=bpy.data.meshes.new(name)
-    vertices=[sheet_surface(i/cols,j/rows,level) for j in range(rows+1) for i in range(cols+1)]
-    faces=[]
-    for j in range(rows):
-        for i in range(cols):
-            px=.0011+.1378*(i+.5)/cols
-            py=-.0935+.187*(j+.5)/rows
-            if any((px-.0045)**2+(py-hy)**2<.0024**2 for hy in hole_positions):
-                continue
-            q=j*(cols+1)+i
-            faces.append((q,q+1,q+cols+2,q+cols+1))
-    mesh.from_pydata(vertices,[],faces)
+    mesh.from_pydata(vertices,[],quads)
     mesh.update()
-    obj=bpy.data.objects.new(name,mesh)
-    collection.objects.link(obj)
+    ob=bpy.data.objects.new(name,mesh)
+    collection.objects.link(ob)
     mesh.materials.append(mat)
     uv=mesh.uv_layers.new()
     for loop in mesh.loops:
         j,i=divmod(loop.vertex_index,cols+1)
         uv.data[loop.index].uv=(i/cols,j/rows)
-    for face in mesh.polygons:
-        face.use_smooth=True
-    obj.modifiers.new('Real paper thickness','SOLIDIFY').thickness=.00105
+    for polygon in mesh.polygons:
+        polygon.use_smooth=True
+    solid=ob.modifiers.new('Card' if leaf<0 else 'Thin paper edge','SOLIDIFY')
+    solid.thickness=thickness
+    solid.offset=-1
+    return ob
 
 
-for i in range(-42,0):
-    paper_leaf(f'Paper stack leaf {i+43:02}',i,under_page)
-paper_leaf('Ruled top page with lifted corner',0,rule_paper)
-graphite = material('Worn graphite notes',(.105,.10,.088),.89)
-note_rng=random.Random(66)
-for row, chars in [(.79,7),(.72,9),(.655,6)]:
-    u=.18
-    for _ in range(chars):
-        width=note_rng.uniform(.026,.046)
-        points=[sheet_surface(u+width*f,row+note_rng.uniform(-.012,.017),0)+Vector((0,0,.0009))
-                for f in (0,.32,.64,1)]
-        tube('Small pencil shorthand',points,.00132,graphite)
-        u+=width+note_rng.uniform(.004,.018)
-for mark in [[(.15,.53),(.18,.515),(.224,.55)],[.18,.25,.34,.44,.51]]:
-    if isinstance(mark[0],tuple):
-        points=mark
-    else:
-        points=[(u,.505+note_rng.uniform(-.002,.003)) for u in mark]
-    tube('Pencil check mark and underline',
-         [sheet_surface(u,v,0)+Vector((0,0,.001)) for u,v in points],.0014,graphite)
+book_layer('Soft marbled green Pedia front and back cover',-1,cover,.0036)
+for leaf in range(23):
+    book_layer(f'Folded school book paper {leaf+1:02}',leaf,paper_edges[leaf%5],.00084)
+book_layer('Open Pedia pages with French school ruling',23,paper,.00087)
+for center in (.244,.754):
+    staple_points=[open_book_surface(.5,center+dy,23)+Vector((0,0,z))
+                   for dy,z in [(-.017,0),(-.015,.007),(-.010,.010),(0,.010),
+                                (.010,.010),(.015,.007),(.017,0)]]
+    tube('Small folded wire staple in the center crease',staple_points,.0042,wire)
 
+import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
+            (14.12,2.06,top+.004),10,22)
+import_prop('stationery_supplies',lambda n:n.endswith('_pencil_used'),(-.065,0,-.066),
+            (14.24,-.96,top+.004),10,-5)
 
-# A household lamp with stitched, translucent cloth around an actual interior light.
-lx, ly = x-3.25, y+1.68
-stoneware = material('Oatmeal glaze on thrown stoneware',(.34,.255,.155),.40,0,.009)
-stn = stoneware.node_tree.nodes
-stl = stoneware.node_tree.links
-glaze = stn.get('Principled BSDF')
-glaze.inputs['Coat Weight'].default_value=.19
-glaze.inputs['Coat Roughness'].default_value=.28
-clay_coordinates = stn.new('ShaderNodeTexCoord')
-clay_mottle=stn.new('ShaderNodeTexNoise')
-clay_mottle.inputs['Scale'].default_value=7.5
-clay_mottle.inputs['Detail'].default_value=3.2
-stl.new(clay_coordinates.outputs['Object'],clay_mottle.inputs['Vector'])
-clay_color=stn.new('ShaderNodeValToRGB')
-clay_color.color_ramp.elements[0].position=.22
-clay_color.color_ramp.elements[0].color=(.25,.191,.125,1)
-clay_color.color_ramp.elements[1].position=.78
-clay_color.color_ramp.elements[1].color=(.425,.353,.229,1)
-stl.new(clay_mottle.outputs['Fac'],clay_color.inputs['Fac'])
-stl.new(clay_color.outputs[0],glaze.inputs['Base Color'])
-shade = material('Scanned ivory linen and lamp shade liner',(.55,.47,.35),.86)
-cloth_color, cloth_normal = scan_surface(shade,'Fabric001',(7.5,1.55),(.94,.878,.77),.52)
-shade_nt = shade.node_tree
-shade_bsdf = shade_nt.nodes.get('Principled BSDF')
-shade_bsdf.inputs['Sheen Weight'].default_value=.22
-shade_bsdf.inputs['Emission Color'].default_value=(.89,.58,.31,1)
-height_coords=shade_nt.nodes.new('ShaderNodeTexCoord')
-height_axis=shade_nt.nodes.new('ShaderNodeSeparateXYZ')
-shade_nt.links.new(height_coords.outputs['UV'],height_axis.inputs[0])
-shade_glow=shade_nt.nodes.new('ShaderNodeValToRGB')
-shade_glow.color_ramp.elements[0].color=(.12,.12,.12,1)
-shade_glow.color_ramp.elements[1].color=(.055,.055,.055,1)
-shade_glow.color_ramp.elements.new(.43).color=(.39,.39,.39,1)
-shade_glow.color_ramp.interpolation='EASE'
-shade_nt.links.new(height_axis.outputs['Y'],shade_glow.inputs['Fac'])
-shade_nt.links.new(shade_glow.outputs[0],shade_bsdf.inputs['Emission Strength'])
-transmissive_cloth=shade_nt.nodes.new('ShaderNodeBsdfTranslucent')
-shade_nt.links.new(cloth_color,transmissive_cloth.inputs['Color'])
-shade_nt.links.new(cloth_normal,transmissive_cloth.inputs['Normal'])
-cloth_mix=shade_nt.nodes.new('ShaderNodeMixShader')
-cloth_mix.inputs[0].default_value=.29
-shade_nt.links.new(shade_bsdf.outputs[0],cloth_mix.inputs[1])
-shade_nt.links.new(transmissive_cloth.outputs[0],cloth_mix.inputs[2])
-shade_nt.links.new(cloth_mix.outputs[0],shade_nt.nodes.get('Material Output').inputs['Surface'])
-binding = material('Folded linen shade binding',(.47,.382,.276),.87,0,.009)
-binding_color, _ = scan_surface(binding,'Fabric001',(8.2,.095),(.84,.77,.66),.29)
-fitting = material('Dark patinated lamp hardware',(.135,.103,.072),.47,.51,.004)
-bulb = material('Frosted bulb glass',(.72,.59,.40),.42)
-bulb_bsdf = bulb.node_tree.nodes.get('Principled BSDF')
-bulb_bsdf.inputs['Emission Color'].default_value=(1,.66,.38,1)
-bulb_bsdf.inputs['Emission Strength'].default_value=2.6
-
-
-def turn_lamp_part(name, profile, mat, handmade=0):
-    steps=128
-    vertices=[]
-    for radius, height in profile:
-        for index in range(steps):
-            angle=math.tau*index/steps
-            rad=radius*(1+handmade*(.42*math.sin(3*angle+.5*height)+.23*math.cos(5*angle-height)))
-            vertices.append((lx+rad*math.cos(angle),ly+rad*math.sin(angle),top+height))
-    faces=[(j*steps+i,j*steps+(i+1)%steps,(j+1)*steps+(i+1)%steps,(j+1)*steps+i)
-           for j in range(len(profile)-1) for i in range(steps)]
-    mesh=bpy.data.meshes.new(name)
-    mesh.from_pydata(vertices,[],faces)
-    mesh.update()
-    obj=bpy.data.objects.new(name,mesh)
-    collection.objects.link(obj)
-    mesh.materials.append(mat)
-    uv=mesh.uv_layers.new()
-    height_span=profile[-1][1]-profile[0][1]
-    for face in mesh.polygons:
-        face.use_smooth=True
-        for index in face.loop_indices:
-            j,i=divmod(mesh.loops[index].vertex_index,steps)
-            azimuth=1.0 if face.index%steps==steps-1 and i==0 else i/steps
-            uv.data[index].uv=(azimuth,(profile[j][1]-profile[0][1])/height_span)
-    return obj
-
-
-turn_lamp_part('Thrown ceramic lamp base',
-    [(.015,.028),(.44,.028),(.50,.049),(.525,.11),(.536,.24),(.531,.39),(.51,.53),
-     (.466,.67),(.404,.79),(.328,.89),(.25,.978),(.177,1.062),(.146,1.117),(.139,1.18),(.015,1.18)],stoneware,.022)
-cylinder('Lamp felt foot',(lx,ly,top+.022),.455,.043,rubber,.012)
-cylinder('Lamp threaded collar',(lx,ly,top+1.203),.123,.108,fitting,.010)
-cylinder('Lamp socket stem',(lx,ly,top+1.421),.062,.37,fitting,.006)
-cylinder('Insulated lamp socket',(lx,ly,top+1.655),.112,.128,rubber,.014)
-bulb_shell=turn_lamp_part('Frosted bulb inside the shade',
-    [(.03,1.70),(.088,1.73),(.123,1.82),(.155,1.93),(.146,2.04),(.102,2.12),(.009,2.15)],bulb)
-bulb_shell.visible_shadow=False
-lamp_shade=turn_lamp_part('Woven, slightly tapered lamp shade',
-    [(.910,1.63),(.905,1.66),(.824,2.07),(.736,2.56),(.72,2.643),(.719,2.66)],shade,.009)
-lamp_shade.modifiers.new('Linen and inner liner thickness','SOLIDIFY').thickness=.012
-turn_lamp_part('Lower rolled shade hem',[(.908,1.640),(.916,1.652),(.917,1.672),(.908,1.681)],binding)
-turn_lamp_part('Upper rolled shade hem',[(.719,2.640),(.726,2.648),(.726,2.663),(.715,2.674)],binding)
-seam_angle=-.52
-tube('Small fabric join on the lamp shade',[(lx+rad*math.cos(seam_angle),ly+rad*math.sin(seam_angle),top+z)
-     for rad,z in [(.912,1.68),(.864,1.89),(.824,2.075),(.777,2.31),(.725,2.64)]],.0048,binding)
-for angle in (.62,.62+math.tau/3,.62+2*math.tau/3):
-    tube('Shade inner wire support',[(lx,ly,top+2.254),
-          (lx+.37*math.cos(angle),ly+.37*math.sin(angle),top+2.309),
-          (lx+.764*math.cos(angle),ly+.764*math.sin(angle),top+2.435)],.010,fitting)
-cylinder('Shade support to socket',(lx,ly,top+2.218),.043,.39,fitting,.006)
-tube('Cord from the ceramic base',[(lx,ly+.507,top+.115),(lx+.14,ly+.63,top+.026),
-     (lx+.53,ly+.65,top+.020),(lx+.82,ly+.94,top+.020),(lx+.67,ly+1.03,top-.065),
-     (lx+.67,ly+1.09,top-.57)],.019,cord)
-
-
-def area(name, loc, target, energy, size, color):
-    data = bpy.data.lights.new(name,'AREA')
-    data.energy=energy
-    data.shape='DISK'
-    data.size=size
-    data.color=color
-    obj=bpy.data.objects.new(name,data)
-    collection.objects.link(obj)
-    obj.location=loc
-    obj.rotation_euler=(Vector(target)-obj.location).to_track_quat('-Z','Y').to_euler()
-    return obj
-
-
-inside=bpy.data.lights.new('Warm light inside the cloth shade','POINT')
-inside.energy=42
-inside.color=(1,.735,.51)
-inside.shadow_soft_size=.145
-bulb_light=bpy.data.objects.new('Warm light inside the cloth shade',inside)
-collection.objects.link(bulb_light)
-bulb_light.location=(lx,ly,top+1.975)
-area('Soft downward spill from the lampshade',(lx,ly,top+1.62),(lx-.10,ly-.42,top),13,1.31,(1,.80,.62))
-area('Soft evening window spill',(23.2,-3.7,9.4),(16,2,1),220,10.5,(.90,.94,1))
-area('Warm ceiling bounce',(18.0,8.6,10.3),(19,9,0),116,8,(1,.81,.66))
+# Preview the notebook with broad indirect room light and no desk lamp.
+window_source=bpy.data.lights.new('Low reflected light from the near side of the room','AREA')
+window_source.shape='RECTANGLE'
+window_source.size=7.5
+window_source.size_y=9.0
+window_source.energy=156
+window_source.color=(.94,.965,1)
+window_light=bpy.data.objects.new('Low reflected light from the near side of the room',window_source)
+collection.objects.link(window_light)
+window_light.location=(19.2,-14.5,8.25)
+window_light.rotation_euler=(Vector((15.7,1.3,.2))-window_light.location).to_track_quat('-Z','Y').to_euler()
 
 # Dust is sparse and concentrated near the back edge and feet, away from hand contact.
 rng = random.Random(142)

@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 destination = Path(sys.argv[1])
-assets = ('plastic_monobloc_chair_01','desk_lamp_arm_01','binder_notebook','stationery_supplies')
+assets = ('plastic_monobloc_chair_01','stationery_supplies')
 curl = 'curl.exe' if sys.platform == 'win32' else 'curl'
 options = ('-fsSL','--retry','4','--retry-all-errors','--connect-timeout','10','--max-time','160')
 
