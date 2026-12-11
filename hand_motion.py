@@ -8,9 +8,8 @@
 # * screen right -> pad right, screen down -> toward the user
 # * the finger stays inside the touch area (0.7 cm from its border); when the next stroke would not fit,
 #   the finger is lifted during the preceding pause and put down where the stroke fits
-# * a click is the thumb on the left physical button (the Dell has buttons under the pad), pressed 2 frames
-#   before the visible change track_cursor.py reports; several clicks come 2 frames after the cursor
-#   stops, too soon for a tap-to-click. The index stays on the pad.
+# * a click is a quick tap of the index: it lifts as the cursor stops, touches down once and the click
+#   shows as it lifts again (the frame track_cursor.py reports). The thumb rests on the laptop edge.
 # * long pauses: the fingertip floats a few mm above the pad and drifts, lands again before the next stroke
 import json, math
 from pathlib import Path
@@ -106,21 +105,26 @@ def plan(track_path=HERE/'tex/cursor-track.json', seed=7):
             u = (f-(t0-1))/(L+2)
             lift[f] = max(lift[f], 0.55*math.sin(math.pi*np.clip(u, 0, 1)))
 
-    # clicks: the thumb presses the left physical button (the Dell's buttons sit under the pad).
-    # thumb height above the button top in cm; < 0 = button pressed down (1.2 mm travel)
+    # clicks: a tap of the index finger. The cursor stops because the finger lifts off; it comes down
+    # once, quickly, and the click shows when it lifts again (the frame track_cursor.py reports).
+    # (The thumb-on-button version needed the hand so far forward that the index went into the pad.)
     thumb = np.full(n, 0.45)
-    for f in range(n):
-        thumb[f] += 0.08*math.sin(f*0.045+0.5)
+    tap_frames = []
     for ck in clicks:
-        down = ck-2
-        keys = [(down-9, None), (down-4, 0.18), (down-1, 0.02), (down, -0.12), (down+3, -0.12), (down+5, 0.12),
-                (down+11, None)]
-        keys = [(f, thumb[f] if h is None and 0 <= f < n else (0.4 if h is None else h)) for f, h in keys]
+        r = rest_containing(ck-1) or rest_containing(ck) or (ck-3, ck+3)
+        ra, rb = r
+        down = max(ra+1, ck-1)                 # fingertip on the pad
+        up0 = max(ra, down-3)                  # lifts as the cursor stops
+        peak = min(0.55, 0.22*(down-up0)+0.12)
+        keys = [(up0, 0.0), ((up0+down)//2 if down-up0 > 1 else up0, peak), (down, 0.0), (down+2, 0.3), (down+6, 0.0)]
         for (f0, h0), (f1, h1) in zip(keys, keys[1:]):
             for f in range(max(0, f0), min(n, f1+1)):
                 u = ease((f-f0)/max(1, f1-f0))
-                thumb[f] = h0+(h1-h0)*u
-    tap_frames = [ck-2 for ck in clicks]
+                lift[f] = max(lift[f], h0+(h1-h0)*u) if f != down else 0.0
+        # back on the pad before the next stroke starts
+        for f in range(rb-1, min(n, rb+2)):
+            lift[f] = min(lift[f], 0.05)
+        tap_frames.append(down)
 
     # long pauses: float the fingertip a little, land 4 frames before the next stroke
     for a, b in rests:
@@ -141,13 +145,13 @@ def plan(track_path=HERE/'tex/cursor-track.json', seed=7):
             lift[f] = max(lift[f], hmax*env)
             pos[f] = pos[f]+env*np.array([0.12*math.sin(f*0.07+1), 0.08*math.sin(f*0.05)])
 
-    return {'n': n, 'pos_cm': pos.round(4).tolist(), 'lift_cm': lift.round(4).tolist(), 'thumb_cm': thumb.round(4).tolist(), 'presses': tap_frames,
+    return {'n': n, 'pos_cm': pos.round(4).tolist(), 'lift_cm': lift.round(4).tolist(), 'thumb_cm': thumb.round(4).tolist(), 'presses': [], 'taps': tap_frames,
             'strokes': strokes, 'reposition': [(int(e[1]), e[2].round(2).tolist(), e[3].round(2).tolist()) for e in events]}
 
 if __name__ == '__main__':
     p = plan()
     P = np.array(p['pos_cm'])
-    print('frames', p['n'], 'strokes', len(p['strokes']), 'button presses', p['presses'])
+    print('frames', p['n'], 'strokes', len(p['strokes']), 'taps', p['taps'])
     print('repositions', p['reposition'])
     print('x range', P[:, 0].min(), P[:, 0].max(), 'y range', P[:, 1].min(), P[:, 1].max())
     json.dump(p, open(HERE/'tex/finger-path.json', 'w'))

@@ -15,11 +15,12 @@ sys.path.insert(0, base_dir)
 import hand_motion
 
 PAD_C = Vector((-0.42, -0.7025, 0.002))           # touch area centre on the pad's top surface
+FINGER_Y = 0.07                                   # the finger works 7 mm above the pad centre (hand stays clear of the front edge)
 BTN = ((-0.96, -0.46), (-1.06, -0.95), 0.003)      # left button (x range, y range, top z), inset a little
 DESK_Z = -0.185
 VEINS = 0.0                                        # the Voronoi vein net read as a pattern; off
 WRIST_LIFT = 0.08                                 # wrist floats 8 mm over the desk: flatter hand, flatter index
-REACH_FWD = 0.06                                  # hand sits 14 mm further forward than the relaxed index needs (thumb over the button)
+REACH_FWD = 0.0                                  # hand sits 14 mm further forward than the relaxed index needs (thumb over the button)
 SKIN_SRGB = (222, 178, 142)                       # light wheat (hinti) skin, the owner's tone
 
 BASE = {  # relaxed touchpad pose: fingers close together, index forward with a soft curve, the others curled under
@@ -419,6 +420,17 @@ def build_sleeve(arm, hand_ob, joints):
     return ob
 
 # ---------------------------------------------------------------- kinematics
+def box_depth(p):
+    """how deep a point is inside the laptop body or the desk (0 when outside)"""
+    if abs(p.x) < 1.79 and -1.18 < p.y < 1.18 and -0.15 < p.z < 0.002:
+        return min(0.002-p.z, p.y+1.18)
+    return max(0.0, DESK_Z-p.z)
+
+def surface_z(x, y):
+    """top of whatever is under (x, y): keyboard, laptop deck, or desk"""
+    if abs(x) < 1.79 and -1.18 < y < 1.18:
+        return 0.025 if y > -0.38 else 0.002
+    return DESK_Z
 def contact_local(arm, hand_ob, bone, along=0.62):
     """palmar skin point of a fingertip in its bone's rest frame (x side, y along, z back of the finger)"""
     b = arm.data.bones[bone]
@@ -473,7 +485,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
     pos = np.array(path['pos_cm'])*0.1
     lift = np.array(path['lift_cm'])*0.1
     thumb_h = np.array(path['thumb_cm'])*0.1
-    P = np.stack([PAD_C.x+pos[:, 0], PAD_C.y+pos[:, 1], np.full(n, PAD_C.z)], 1)
+    P = np.stack([PAD_C.x+pos[:, 0], PAD_C.y+FINGER_Y+pos[:, 1], np.full(n, PAD_C.z)], 1)
     # the hand follows the fingertip slowly and only partly; the finger does the rest
     lp = lowpass(P, 5.0); anchor = lowpass(P, 45.0)
     Href = anchor+0.8*(lp-anchor)
@@ -485,8 +497,45 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
     ct = contact_local(arm, hand_ob, 'thumb.3', 0.8)
     wb = wrist_bottom_local(hand_ob)
     c_rest = point_world(arm, hand_rest, BASE, 'index.3', ci)     # rest (armature) space
+    def bone_verts(bone, k=48):
+        b = arm.data.bones[bone]; inv = b.matrix_local.inverted(); g = hand_ob.vertex_groups[bone].index
+        vs = [inv @ v.co for v in hand_ob.data.vertices if any(x.group == g and x.weight > 0.5 for x in v.groups)]
+        step = max(1, len(vs)//k)
+        return vs[::step]
+    skin_pts = {b: bone_verts(b) for b in ('index.2', 'index.3', 'thumb.2', 'thumb.3')}
+    def clearance(hand_M, a, bones):
+        worst = 9.0
+        for b in bones:
+            M = fk(arm, hand_M, a, b)
+            for v in skin_pts[b]:
+                p = M @ v
+                worst = min(worst, p.z-surface_z(p.x, p.y))
+        return worst
+    def laptop_depth(hand_M, a, bones):
+        """how far skin points of these bones are inside the laptop body (0 if none)"""
+        d = 0.0
+        for b in bones:
+            M = fk(arm, hand_M, a, b)
+            for v in skin_pts[b]:
+                p = M @ v
+                if abs(p.x) < 1.79 and -1.18 < p.y < 1.18 and -0.15 < p.z < 0.0:
+                    d = max(d, min(-p.z, p.y+1.18))
+        return d
+    def lowest(hand_M, a, bone):
+        """skin point of the bone (its rest-local coords) that is lowest in this pose, and its height"""
+        M = fk(arm, hand_M, a, bone)
+        best = min(skin_pts[bone], key=lambda v: (M @ v).z)
+        return best, (M @ best).z
+    probes = {fn: [(f'{fn}.3', contact_local(arm, hand_ob, f'{fn}.3', a)) for a in (0.45, 0.85)] +
+                  [(f'{fn}.2', contact_local(arm, hand_ob, f'{fn}.2', 0.5))] for fn in ('middle', 'ring', 'pinky')}
     L_f = FOREARM_LEN*HAND_SCALE; L_u = UPPERARM_LEN*HAND_SCALE
     w_rest = _s(WRIST)
+    last_imiss = [(0.0, 0.0)]
+    P_hand = np.array([v.co for v in hand_ob.data.vertices])
+    gh = hand_ob.vertex_groups['hand'].index
+    palm_pts = [hand_ob.data.vertices[i].co.copy() for i in range(len(P_hand))
+                if any(x.group == gh and x.weight > 0.5 for x in hand_ob.data.vertices[i].groups)
+                and hand_ob.data.vertices[i].normal.z < 0.2]
     def solve_frame(f, shift, prev_ix, prev_th):
         H = Vector(Href[f])+Vector((shift[0], shift[1], 0))
         dx_cm = (H.x-PAD_C.x)*10
@@ -501,9 +550,11 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         lo, hi = math.radians(-35), math.radians(40)
         for _ in range(30):
             mid = (lo+hi)/2
-            pwb = hand_matrix(mid) @ wb
+            Gm = hand_matrix(mid)
+            pwb = Gm @ wb
             floor = DESK_Z if pwb.y < -1.18 else 0.0
-            if pwb.z-(floor+WRIST_LIFT) > 0:
+            palm_ok = all(box_depth(Gm @ v) < 0.0012 for v in palm_pts)
+            if pwb.z-(floor+WRIST_LIFT) > 0 and palm_ok:
                 lo = mid
             else:
                 hi = mid
@@ -521,21 +572,66 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
             for j in (1, 2, 3):
                 b0 = BASE[f'{fn}.{j}']
                 ang[f'{fn}.{j}'] = (b0[0]+2.5*drift[f, 4+(k % 2)]*(1 if j < 3 else 0.5),)+tuple(b0[1:])
-        ang, prev_ix = solve_chain(arm, hand_M, ang, set_index, prev_ix, T, 'index.3', ci,
-                                   reg=[0.002, 0.002, 0.004], lim=np.array([[-40, 15], [-75, -4], [-14, 10]]))
+        ang0 = dict(ang)
+        c_loc = ci
+        for _ in range(4):           # the lowest point of the fingertip is the one that touches the pad
+            ang, prev_ix = solve_chain(arm, hand_M, ang0, set_index, prev_ix, T, 'index.3', c_loc,
+                                       reg=[0.002, 0.002, 0.004], lim=np.array([[-40, 25], [-75, -4], [-16, 12]]))
+            c_loc, c = lowest(hand_M, ang, 'index.3')
+            if c >= T.z-0.0008:
+                break
+        im = T-point_world(arm, hand_M, ang, 'index.3', c_loc)
+        last_imiss[0] = (im.x, im.y)
+        # the curled fingers must not go into the laptop: uncurl each just enough that its tip and
+        # middle segment rest on (not in) the surface below them
+        for fn in ('middle', 'ring', 'pinky'):
+            full = {k: ang[k] for k in (f'{fn}.1', f'{fn}.2', f'{fn}.3')}
+            def clear(sc_):
+                a = dict(ang)
+                for k, v in full.items():
+                    a[k] = (v[0]*sc_,)+tuple(v[1:])
+                worst = 9.0
+                for bone, loc in probes[fn]:
+                    p = point_world(arm, hand_M, a, bone, loc)
+                    worst = min(worst, p.z-surface_z(p.x, p.y))
+                return worst, a
+            w1, a1 = clear(1.0)
+            if w1 < 0.004:
+                lo_, hi_ = -0.5, 1.0
+                for _ in range(14):
+                    mid_ = (lo_+hi_)/2
+                    if clear(mid_)[0] >= 0.004:
+                        lo_ = mid_
+                    else:
+                        hi_ = mid_
+                ang = clear(lo_)[1]
         # thumb: rests over the left button, presses it on clicks
         base_t = point_world(arm, hand_M, ang, 'thumb.3', ct)
         bx = min(max(base_t.x, BTN[0][0]), BTN[0][1]); by = min(max(base_t.y, BTN[1][0]), BTN[1][1])
         # between clicks the thumb rests relaxed on the laptop's front edge (no strain on the thumb web);
         # around a click it goes onto the left button and the hand moves forward a little to reach it
         Tb = Vector((bx, by, BTN[2]+thumb_h[f]))
-        Tr = Vector((base_t.x, max(base_t.y, -1.21), 0.025))
+        if base_t.y > -1.13:          # over the laptop: rest on the deck in front of the pad
+            Tr = Vector((base_t.x, max(base_t.y, -1.07), 0.05))
+        else:                         # in front of it: hang just clear of the laptop's front edge
+            Tr = Vector((base_t.x, min(base_t.y, -1.25), max(base_t.z, -0.12)))
         Tt = Tr.lerp(Tb, wpress[f])
         def set_thumb(a, x):
             a['thumb.1'] = (x[0], x[1]); a['thumb.2'] = (x[2],); a['thumb.3'] = (x[2],)
-        ang, prev_th = solve_chain(arm, hand_M, ang, set_thumb, prev_th, Tt, 'thumb.3', ct,
-                                   reg=[0.003, 0.003, 0.003], lim=np.array([[-45, 30], [-40, 40], [-60, 28]]))
-        miss = Tt-point_world(arm, hand_M, ang, 'thumb.3', ct)
+        ang1 = dict(ang)
+        t_loc = ct
+        for _ in range(4):
+            ang, prev_th = solve_chain(arm, hand_M, ang1, set_thumb, prev_th, Tt, 'thumb.3', t_loc,
+                                       reg=[0.003, 0.003, 0.003], lim=np.array([[-45, 30], [-40, 40], [-60, 28]]))
+            t_loc, c = lowest(hand_M, ang, 'thumb.3')
+            dep = laptop_depth(hand_M, ang, ('thumb.2', 'thumb.3'))
+            if dep > 0.001:            # touching the front edge: move the thumb out in front of it
+                Tt = Tt+Vector((0, -dep-0.002, 0)); continue
+            if c >= Tt.z-0.0008:
+                break
+        ct_used = t_loc
+        miss = Tt-point_world(arm, hand_M, ang, 'thumb.3', ct_used)
+        if os.environ.get("HAND_DEBUG"): print("CLR", f, round(lowest(hand_M, ang, "index.3")[1]*100, 2), round(T.z*100, 2), np.round(prev_ix, 1), round(math.degrees(pitch), 1))
         return G, hand_M, ang, prev_ix, prev_th, miss, pitch, dx_cm
 
     # thumb on the button around each click (1 within 5 frames of the press, easing out over 12)
@@ -552,6 +648,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         pi_, pt_ = np.array([-4, -20, -3.0]), np.array([0, 0, -6.0])
         for f in range(n):
             *_, pi_, pt_, miss, _, _ = solve_frame(f, shift[f], pi_, pt_)
+            imiss_ = last_imiss[0]
             need[f] = (miss.x*wpress[f], miss.y*wpress[f])
         shift = shift+lowpass(lowpass(need*1.1, 4.0), 4.0)
     frames = range(n) if frames is None else frames
