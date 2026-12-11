@@ -17,6 +17,14 @@ def asset_data(asset):
     return [(destination/asset/(asset+'_1k.blend'),data),
             *((destination/asset/name,value) for name,value in data['include'].items())]
 
+textures = {'rough_linen': ('Diffuse','nor_gl','Rough','Displacement')}
+
+def texture_data(asset):
+    url = 'https://api.polyhaven.com/files/' + asset
+    info = json.loads(subprocess.check_output([curl,*options,url]))
+    return [(destination/asset/'textures'/info[m]['2k']['jpg']['url'].rsplit('/',1)[-1],
+             info[m]['2k']['jpg']) for m in textures[asset]]
+
 def download(item):
     path, info = item
     if path.exists() and hashlib.md5(path.read_bytes()).hexdigest() == info['md5']:
@@ -30,6 +38,7 @@ def download(item):
 
 with ThreadPoolExecutor(max_workers=8) as pool:
     paths = [item for manifest in pool.map(asset_data,assets) for item in manifest]
+    paths += [item for manifest in pool.map(texture_data,textures) for item in manifest]
     list(pool.map(download,paths))
 print(f'Verified {len(paths)} asset files.')
 

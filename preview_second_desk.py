@@ -29,6 +29,7 @@ VIEWS = {
     'desk':  (924, (11.48, -7.33, 4.06), (14.70, 1.13, .67), 33, 3.15),
     'pedia': (931, (11.76, -3.45, 3.81), (13.39, .22, -.22), 31, 4.25),
     'room':  (924, None, None, None, None),
+    'curtain': (924, (13.2, 1.0, 4.2), (16.3, 15.3, 2.2), 28, 5.6),
 }
 
 def viewpoint(frame, position, target, lens, aperture):

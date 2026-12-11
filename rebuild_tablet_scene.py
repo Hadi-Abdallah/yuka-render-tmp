@@ -207,33 +207,113 @@ for dx in (-.27,.27):
     for dz in (-.64,.64):
         cylinder('Wardrobe handle standoff',(cab+dx,10.24,2.0+dz),.042,.16,brass).rotation_euler[0]=math.pi/2
     cylinder('Wardrobe pull',(cab+dx,10.15,2.0),.035,1.39,brass)
-# A fabric panel softens the transition from the old bookcase to the wardrobe.
-curtain = material('Warm grey woven curtain',(.228,.197,.158),.83,0,.015)
-cbsdf = curtain.node_tree.nodes.get('Principled BSDF')
-cbsdf.inputs['Sheen Weight'].default_value = .19
-cols, rows = 110, 46
-curtain_verts = []
-for j in range(rows+1):
-    v = j/rows
-    for i in range(cols+1):
-        u=i/cols
-        fold = math.sin(u*math.tau*7.15 + .22*math.sin(v*3+u*4))
-        smaller = math.sin(u*math.tau*14.3 -.65 + .1*math.sin(v*8))
-        px=13.65 + 4.82*u + (.06*math.sin(v*5))*(2*u-1)
-        py=15.40+(.16+.12*(1-v)**2)*fold+.045*smaller
-        pz=floor+.33+24*v+.05*(1-v)**7*math.sin(u*47)
-        curtain_verts.append((px,py,pz))
-curtain_faces = [(j*(cols+1)+i, j*(cols+1)+i+1,(j+1)*(cols+1)+i+1,(j+1)*(cols+1)+i)
-                 for j in range(rows) for i in range(cols)]
-curtain_mesh=bpy.data.meshes.new('Curtain folds')
-curtain_mesh.from_pydata(curtain_verts, [], curtain_faces)
+# A linen curtain on a rod between the bookcase and the wardrobe. Its folds come from a cloth
+# simulation at real scale (curtain_sim.py -> tex/curtain-drape.npz); 1 scene unit = 10 cm.
+import numpy as np
+drape = np.load(base_dir/'tex'/'curtain-drape.npz')
+rod_x0, rod_y, rod_unit = 13.40, 15.35, 10.0
+def curtain_point(local):
+    return (rod_x0+rod_unit*local[0], rod_y+rod_unit*local[1], floor+rod_unit*local[2])
+curtain_mesh = bpy.data.meshes.new('Curtain drape')
+curtain_mesh.from_pydata([curtain_point(p) for p in drape['co'].tolist()], [],
+                         drape['faces'].tolist())
 curtain_mesh.update()
-curtain_obj=bpy.data.objects.new('Full-height woven curtain',curtain_mesh)
-collection.objects.link(curtain_obj)
-curtain_mesh.materials.append(curtain)
+curtain_uv = curtain_mesh.uv_layers.new(name='UVMap')
+fabric_uv = drape['uv']
+for loop in curtain_mesh.loops:
+    curtain_uv.data[loop.index].uv = fabric_uv[loop.vertex_index]
 for face in curtain_mesh.polygons:
-    face.use_smooth=True
-curtain_obj.modifiers.new('Cloth thickness','SOLIDIFY').thickness=.018
+    face.use_smooth = True
+curtain_obj = bpy.data.objects.new('Full-height linen curtain', curtain_mesh)
+collection.objects.link(curtain_obj)
+curtain_obj.modifiers.new('Fabric thickness','SOLIDIFY').thickness = .007
+curtain_obj.modifiers['Fabric thickness'].offset = 0
+curtain_obj.modifiers.new('Smooth folds','SUBSURF').levels = 1
+curtain_obj.modifiers['Smooth folds'].render_levels = 2
+
+curtain = bpy.data.materials.new('Warm grey linen curtain')
+curtain.use_nodes = True
+cn, cl = curtain.node_tree.nodes, curtain.node_tree.links
+cn.clear()
+linen_dir = base_dir/'room-assets'/'rough_linen'/'textures'
+def linen_map(kind, colorspace):
+    node = cn.new('ShaderNodeTexImage')
+    node.image = bpy.data.images.load(str(linen_dir/f'rough_linen_{kind}_2k.jpg'))
+    node.image.colorspace_settings.name = colorspace
+    node.image.pack()
+    cl.new(weave_scale.outputs[0], node.inputs['Vector'])
+    return node
+uvn = cn.new('ShaderNodeTexCoord')
+weave_scale = cn.new('ShaderNodeMapping')
+# Scanned tile is 27.1 cm square; the flat fabric is 120 x 239.2 cm.
+weave_scale.inputs['Scale'].default_value = (120/27.1, 239.2/27.1, 1)
+cl.new(uvn.outputs['UV'], weave_scale.inputs['Vector'])
+diff = linen_map('diff', 'sRGB')
+rough = linen_map('rough', 'Non-Color')
+normal_map = linen_map('nor_gl', 'Non-Color')
+# The scan is blue linen: keep only its yarn-to-yarn light variation and dye it warm grey.
+lum = cn.new('ShaderNodeRGBToBW')
+cl.new(diff.outputs['Color'], lum.inputs['Color'])
+yarn = cn.new('ShaderNodeMath'); yarn.operation = 'DIVIDE'
+yarn.inputs[1].default_value = .393          # mean scan luminance (167/255) in linear terms
+cl.new(lum.outputs['Val'], yarn.inputs[0])
+# Slubs and slightly uneven dye over a few centimetres.
+slub = cn.new('ShaderNodeTexNoise')
+slub.inputs['Scale'].default_value = 3.0
+slub.inputs['Detail'].default_value = 6
+cl.new(uvn.outputs['UV'], slub.inputs['Vector'])
+slub_mix = cn.new('ShaderNodeMapRange')
+slub_mix.inputs['To Min'].default_value = .93
+slub_mix.inputs['To Max'].default_value = 1.06
+cl.new(slub.outputs['Fac'], slub_mix.inputs['Value'])
+tone = cn.new('ShaderNodeMath'); tone.operation = 'MULTIPLY'
+cl.new(yarn.outputs[0], tone.inputs[0]); cl.new(slub_mix.outputs['Result'], tone.inputs[1])
+scale_color = cn.new('ShaderNodeVectorMath'); scale_color.operation = 'SCALE'
+scale_color.inputs[0].default_value = (.228,.197,.158)
+cl.new(tone.outputs[0], scale_color.inputs['Scale'])
+fabric = cn.new('ShaderNodeBsdfPrincipled')
+cl.new(scale_color.outputs['Vector'], fabric.inputs['Base Color'])
+rough_range = cn.new('ShaderNodeMapRange')
+rough_range.inputs['To Min'].default_value = .78
+rough_range.inputs['To Max'].default_value = .95
+cl.new(rough.outputs['Color'], rough_range.inputs['Value'])
+cl.new(rough_range.outputs['Result'], fabric.inputs['Roughness'])
+nmap = cn.new('ShaderNodeNormalMap')
+nmap.inputs['Strength'].default_value = .85
+cl.new(normal_map.outputs['Color'], nmap.inputs['Color'])
+cl.new(nmap.outputs['Normal'], fabric.inputs['Normal'])
+fabric.inputs['Sheen Weight'].default_value = .45
+fabric.inputs['Sheen Roughness'].default_value = .42
+fabric.inputs['Sheen Tint'].default_value = (.95,.93,.9,1)
+fabric.inputs['Specular IOR Level'].default_value = .32
+# Thin linen lets some light through: room light glows through single layers, not through folds.
+through = cn.new('ShaderNodeBsdfTranslucent')
+cl.new(scale_color.outputs['Vector'], through.inputs['Color'])
+cl.new(nmap.outputs['Normal'], through.inputs['Normal'])
+woven = cn.new('ShaderNodeMixShader')
+woven.inputs[0].default_value = .16
+cl.new(fabric.outputs[0], woven.inputs[1]); cl.new(through.outputs[0], woven.inputs[2])
+out_node = cn.new('ShaderNodeOutputMaterial')
+cl.new(woven.outputs[0], out_node.inputs['Surface'])
+curtain_mesh.materials.append(curtain)
+
+# 20 mm rod in pole sockets on the bookcase and wardrobe sides, with ring clips.
+rod_metal = material('Matte black steel curtain rod',(.032,.031,.030),.42,.85,.001)
+rod_z = floor+rod_unit*2.462
+rod = cylinder('Curtain rod',((13.30+19.06)/2,rod_y,rod_z),.10,19.06-13.30,rod_metal,.004)
+rod.rotation_euler[1] = math.pi/2
+for sx, side in ((13.30,1),(19.06,-1)):
+    socket = cylinder('Curtain rod socket',(sx+side*.03,rod_y,rod_z),.21,.06,rod_metal,.008)
+    socket.rotation_euler[1] = math.pi/2
+for cx in drape['clips'].tolist():
+    wx = rod_x0+rod_unit*cx
+    bpy.ops.mesh.primitive_torus_add(major_radius=.20,minor_radius=.024,major_segments=48,
+                                     minor_segments=12,location=(wx,rod_y,rod_z-.08),
+                                     rotation=(0,math.pi/2,0))
+    move_to_set(bpy.context.object,'Curtain ring',rod_metal)
+    bpy.context.object.data.polygons.foreach_set('use_smooth',[True]*len(bpy.context.object.data.polygons))
+    tube('Curtain ring eyelet',[(wx,rod_y,rod_z-.28),(wx,rod_y,rod_z-.33),(wx,rod_y,rod_z-.40)],.014,rod_metal)
+    box('Curtain clip jaw',(wx,rod_y,floor+rod_unit*2.392+.12),(.13,.07,.20),rod_metal,.012)
 window_frame = material('Window frame warm off-white',(.43,.41,.36),.57,.05,.005)
 for wx in (13.39,18.70):
     box('Window upright reveal',(wx,15.86,4.38),(.22,.17,12.0),window_frame,.027)
