@@ -597,25 +597,28 @@ wire=material('Dull zinc of the two small binding staples',(.37,.37,.35),.46,.68
 
 
 def open_book_surface(u,v,leaf):
+    # An open saddle-stitched exercise book: the sheets dip DOWN into the stapled fold and
+    # bulge up 2-4 cm either side of it, then lie nearly flat toward the outer edges.
     xx=(u-.5)*book_width
     yy=(v-.5)*book_length
+    d=abs(xx)                     # distance from the fold (1 unit = 10 cm)
     t=abs(2*u-1)
+    along=.82+.18*math.sin(v*math.pi)
     if leaf<0:
-        depth=.002+.033*math.exp(-(xx/.19)**2)*(.51+.49*math.sin(v*math.pi))+.012*t**4
-        depth+=.043*u**16*(1-v)**13
+        crest=.012*(d/.34)*math.exp(1-d/.34)
+        depth=.0018+crest*along+.006*t**5
+        depth+=.020*u**18*(1-v)**14
+        depth+=.0035*(1-u)**16*v**18
     else:
-        depth=.008+leaf*.00114
-        arch=.061*(.58+leaf/72)*math.exp(-(xx/.23)**2)*(.52+.48*math.sin(v*math.pi))
-        deck=.013*(1-t)*(.40+.60*math.sin(v*math.pi))
-        flipped=(.049+.027*leaf/24)*u**17*(1-v)**13
-        depth+=arch+deck+flipped
-        depth+=.00125*math.sin(8*v+11*u)+.00055*math.cos(21*v+leaf*.22)
-        xx*=.986
+        w=.30+.10*leaf/23                       # upper sheets bow out further from the fold
+        lift=(.020+.040*leaf/23)*(d/w)*math.exp(1-d/w)
+        depth=.0042+leaf*.00092*(.55+.45*min(d/.12,1))+lift*along
+        depth+=.009*t**6                         # outer edges relax upward a little
+        depth+=(.026+.022*leaf/23)*u**18*(1-v)**14   # the corner the pupil keeps turning
+        depth+=.0009*math.sin(8*v+11*u+leaf*.4)+.0004*math.cos(21*v+leaf*.22)
+        xx*=.979+.007*leaf/23                    # creep: the centre sheets stick out at the fore-edge
         yy*=.978
-        yy+=.0046*math.sin(leaf*1.97)*t
-        xx+=.0041*math.sin(leaf*.88)*(2*u-1)*t**5
-    if leaf<0:
-        depth+=.0049*(1-u)**14*v**16
+        yy+=.0040*math.sin(leaf*1.97)*t
     return book_matrix@Vector((xx,yy,depth))
 
 
@@ -646,11 +649,12 @@ book_layer('Soft marbled green Pedia front and back cover',-1,cover,.0036)
 for leaf in range(23):
     book_layer(f'Folded school book paper {leaf+1:02}',leaf,paper_edges[leaf%5],.00084)
 book_layer('Open Pedia pages with French school ruling',23,paper,.00087)
+# Inside the centre spread a staple shows as two clinched legs lying flat in the fold.
 for center in (.244,.754):
-    staple_points=[open_book_surface(.5,center+dy,23)+Vector((0,0,z))
-                   for dy,z in [(-.017,0),(-.015,.007),(-.010,.010),(0,.010),
-                                (.010,.010),(.015,.007),(.017,0)]]
-    tube('Small folded wire staple in the center crease',staple_points,.0042,wire)
+    for leg in (-1,1):
+        staple_points=[open_book_surface(.5,center+leg*dv,23)+Vector((0,0,.0044))
+                       for dv in (.0025,.009,.0155)]
+        tube('Clinched staple leg in the center fold',staple_points,.0040,wire)
 
 import_prop('stationery_supplies',lambda n:n.endswith('_pen_blue'),(-.065,0,.029),
             (14.12,2.06,top+.004),10,22)
@@ -662,12 +666,23 @@ window_source=bpy.data.lights.new('Low reflected light from the near side of the
 window_source.shape='RECTANGLE'
 window_source.size=7.5
 window_source.size_y=9.0
-window_source.energy=238
+window_source.energy=60     # only a faint fill now; the ceiling panel below shapes the desk
 window_source.color=(1,.962,.905)
 window_light=bpy.data.objects.new('Low reflected light from the near side of the room',window_source)
 collection.objects.link(window_light)
 window_light.location=(16.9,-8.5,8.6)
 window_light.rotation_euler=(Vector((15.0,1.3,.2))-window_light.location).to_track_quat('-Z','Y').to_euler()
+# Motivated overhead light: a 40 cm ceiling panel above and just behind the second desk, so the
+# page curve, pen and notebook edge cast soft real shadows instead of being lit from the camera.
+ceiling_panel=bpy.data.lights.new('Ceiling panel above the second desk','AREA')
+ceiling_panel.shape='RECTANGLE'
+ceiling_panel.size=ceiling_panel.size_y=4.0
+ceiling_panel.energy=900
+ceiling_panel.color=(1,.95,.88)
+ceiling_light=bpy.data.objects.new('Ceiling panel above the second desk',ceiling_panel)
+collection.objects.link(ceiling_light)
+ceiling_light.location=(15.5,4.5,19.5)
+ceiling_light.rotation_euler=(Vector((14.5,.5,-.3))-ceiling_light.location).to_track_quat('-Z','Y').to_euler()
 
 # Dust is sparse and concentrated near the back edge and feet, away from hand contact.
 rng = random.Random(142)

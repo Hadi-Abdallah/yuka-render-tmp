@@ -125,7 +125,7 @@ fine = np.random.default_rng(8).random((H, W), dtype=np.float32)
 def finish(layer, blur):
     a = np.asarray(Image.fromarray((layer * 255).astype(np.uint8)).filter(
         ImageFilter.GaussianBlur(blur)), np.float32) / 255
-    a *= .78 + .30 * noise                    # ballpoint density varies along strokes
+    a *= .90 + .22 * noise                    # ballpoint density varies along strokes
     a *= np.where(fine < .035, .55, 1.0)      # skipped ink specks
     return np.clip(a, 0, 1)
 
@@ -133,7 +133,7 @@ ink = finish(ink_layer, .55)
 red = finish(red_layer, .45)
 
 # RGBA: ink colours on transparent paper. Blue ballpoint, red felt-free ruler pen.
-blue = np.array([24, 38, 118], np.float32)
+blue = np.array([18, 40, 150], np.float32)   # Bic-type blue paste
 redc = np.array([168, 30, 38], np.float32)
 alpha = np.maximum(ink, red)
 rgb = (blue * ink[..., None] + redc * red[..., None]) / np.maximum(ink + red, 1e-4)[..., None]

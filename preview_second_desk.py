@@ -1,5 +1,6 @@
 # Fast preview stills of the second desk.
 # blender -b room-tablet-v2.blend -P preview_second_desk.py -- desk,pedia,room
+# Output: <view>.exr (scene-linear) and <view>.jpg (through post2.py, like the final clip).
 # Env: PCT (resolution %, default 35), SPP (samples, default 24), HQ=1 (100 %, 128 spp), OUT (default preview/)
 import os, sys
 from pathlib import Path
@@ -19,8 +20,10 @@ scene.cycles.denoiser = 'OPENIMAGEDENOISE'
 scene.cycles.diffuse_bounces = max(5, scene.cycles.diffuse_bounces)
 scene.render.resolution_percentage = 100 if hq else int(os.environ.get('PCT', 35))
 scene.render.use_persistent_data = True
-scene.render.image_settings.file_format = 'JPEG'
-scene.render.image_settings.quality = 92
+# Scene-linear EXR, then the film's own camera finish (post2.py), so previews look like the clip.
+scene.render.image_settings.file_format = 'OPEN_EXR'
+scene.render.image_settings.color_depth = '16'
+scene.render.image_settings.exr_codec = 'ZIP'
 out = Path(os.environ.get('OUT', 'preview'))
 out.mkdir(exist_ok=True)
 
@@ -55,5 +58,12 @@ def viewpoint(frame, position, target, lens, aperture):
 
 for name in views:
     viewpoint(*VIEWS[name])
-    scene.render.filepath = str((out / f'{name}.jpg').resolve())
+    scene.render.filepath = str((out / f'{name}.exr').resolve())
     bpy.ops.render.render(write_still=True)
+
+import subprocess
+repo = str(Path(__file__).resolve().parent)
+exrs = [str((out / f'{name}.exr').resolve()) for name in views]
+subprocess.run(['python3', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import cv2, post2; '
+                '[cv2.imwrite(p[:-4] + ".jpg", post2.finish(p)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 93]) '
+                'for p in sys.argv[2:]]', repo, *exrs], check=True)
