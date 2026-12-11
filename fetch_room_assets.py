@@ -17,13 +17,15 @@ def asset_data(asset):
     return [(destination/asset/(asset+'_1k.blend'),data),
             *((destination/asset/name,value) for name,value in data['include'].items())]
 
-textures = {'rough_linen': ('Diffuse','nor_gl','Rough','Displacement')}
+textures = {'rough_linen': ('Diffuse','nor_gl','Rough','Displacement'),
+            'natural_walnut_veneer': ('Diffuse','nor_gl','Rough')}
+resolution = {'natural_walnut_veneer': '4k'}
 
 def texture_data(asset):
     url = 'https://api.polyhaven.com/files/' + asset
     info = json.loads(subprocess.check_output([curl,*options,url]))
-    return [(destination/asset/'textures'/info[m]['2k']['jpg']['url'].rsplit('/',1)[-1],
-             info[m]['2k']['jpg']) for m in textures[asset]]
+    return [(destination/asset/'textures'/info[m][resolution.get(asset,'2k')]['jpg']['url'].rsplit('/',1)[-1],
+             info[m][resolution.get(asset,'2k')]['jpg']) for m in textures[asset]]
 
 def download(item):
     path, info = item
