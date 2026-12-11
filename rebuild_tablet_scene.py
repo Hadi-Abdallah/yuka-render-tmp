@@ -1,4 +1,5 @@
 import math
+import os
 import random
 from pathlib import Path
 
@@ -433,7 +434,7 @@ import_prop('plastic_monobloc_chair_01',lambda n:n.startswith('plastic_monobloc_
 # This is an open, folded booklet with a center seam and two wire staples.
 book_width=3.30
 book_length=2.15
-book_angle=math.radians(-11)
+book_angle=math.radians(-11+float(os.environ.get('PEDIA_TURN','0')))
 book_matrix=Matrix.Translation(Vector((13.41,.16,top+.003))) @ Matrix.Rotation(book_angle,4,'Z')
 cover=material('Pedia green marbled card cover',(.27,.38,.151),.68,0,.002)
 cvnt=cover.node_tree
@@ -493,7 +494,23 @@ base=(.77,.756,.712,1)
 ink=ink_overlay(base,(.315,.414,.527),math_node('MULTIPLY',math_node('MULTIPLY',thin_blue,printed),.28))
 ink=ink_overlay(ink,(.289,.322,.456),math_node('MULTIPLY',math_node('MULTIPLY',heavy_blue,printed),.44))
 ink=ink_overlay(ink,(.61,.288,.312),math_node('MULTIPLY',math_node('MULTIPLY',margin,ymask),.63))
-pl.new(ink,pn.get('Principled BSDF').inputs['Base Color'])
+# Pupil's ballpoint homework (pedia_handwriting.py) laid over the printed ruling.
+writing=pn.new('ShaderNodeTexImage')
+writing.image=bpy.data.images.load(str(base_dir/'tex'/'pedia-handwriting.png'))
+writing.image.pack()
+writing.interpolation='Cubic'
+pl.new(coords.outputs['UV'],writing.inputs['Vector'])
+written=pn.new('ShaderNodeMixRGB')
+pl.new(writing.outputs['Alpha'],written.inputs[0])
+pl.new(ink,written.inputs[1])
+pl.new(writing.outputs['Color'],written.inputs[2])
+pl.new(written.outputs[0],pn.get('Principled BSDF').inputs['Base Color'])
+# Ballpoint paste is slightly glossier than the uncoated paper.
+gloss=pn.new('ShaderNodeMapRange')
+pl.new(writing.outputs['Alpha'],gloss.inputs['Value'])
+gloss.inputs['To Min'].default_value=.76
+gloss.inputs['To Max'].default_value=.50
+pl.new(gloss.outputs['Result'],pn.get('Principled BSDF').inputs['Roughness'])
 paper_edges=[material(f'Page edge off-white variation {i+1}',(v,v*.984,v*.936),.81,0,.0006)
              for i,v in enumerate((.73,.75,.76,.74,.77))]
 wire=material('Dull zinc of the two small binding staples',(.37,.37,.35),.46,.68)
