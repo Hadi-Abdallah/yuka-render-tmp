@@ -425,15 +425,35 @@ weave.inputs['Distance'].default_value = .002
 links.new(noise(nodes, links, c.outputs['Object'], 1400, 2, .5), weave.inputs['Height'])
 links.new(weave.outputs['Normal'], bb.inputs['Normal'])
 links.new(bb.outputs[0], nodes.new('ShaderNodeOutputMaterial').inputs['Surface'])
+def usb_c_plug(name, matrix, wide_axis='Z'):
+    """Pill-section moulded boot (8.4 x 5.6 x 13 mm) and tapered relief along local +X."""
+    bpy.ops.mesh.primitive_cylinder_add(vertices=40, radius=.028, depth=.13)
+    boot = move_to_set(bpy.context.object, name+' boot', white_plastic)
+    boot.scale = (1.0, 1.0, 1.0)
+    bm_mesh = boot.data
+    for v in bm_mesh.vertices:          # stretch the round section into a pill: 8.4 mm wide
+        v.co.x = v.co.x + (.014 if v.co.x > 0 else -.014)
+    for f in bm_mesh.polygons:
+        f.use_smooth = len(f.vertices) == 4
+    bevel(boot, .012)
+    turn = Matrix.Rotation(math.pi/2, 4, 'Z') if wide_axis == 'Y' else Matrix()
+    boot.matrix_world = matrix @ Matrix.Translation((.065, 0, 0)) @ Matrix.Rotation(math.pi/2, 4, 'Y') @ turn
+    bpy.ops.mesh.primitive_cone_add(vertices=32, radius1=.024, radius2=R*1.05, depth=.09)
+    relief = move_to_set(bpy.context.object, name+' strain relief', white_plastic)
+    for f in relief.data.polygons:
+        f.use_smooth = len(f.vertices) == 4
+    relief.matrix_world = matrix @ Matrix.Translation((.17, 0, 0)) @ Matrix.Rotation(math.pi/2, 4, 'Y')
+    return matrix @ Vector((.20, 0, 0))
+
+R = .019
 for name in ('USB-C moulded plug', 'Connector strain relief'):
     for ob in [o for o in collection.objects if o.name.startswith(name)]:
-        ob.data.materials.clear()
-        ob.data.materials.append(white_plastic if 'plug' in name else braid)
-        if 'Edge highlight' in ob.modifiers:
-            ob.modifiers['Edge highlight'].width = .016 if 'plug' in name else .012
+        bpy.data.objects.remove(ob, do_unlink=True)
+bpy.context.view_layer.update()
+ipad_plug_end = usb_c_plug('iPad USB-C plug', tablet.matrix_world @ Matrix.Translation((1.418, 0, 0)))
 
 # Floor power strip (type G sockets) behind the desk, a cube charger in the second socket.
-strip_c = Vector((17.9, 6.35, floor + .20))
+strip_c = Vector((17.9, 7.55, floor + .20))
 box('Floor power strip body', strip_c, (3.10, .58, .40), white_plastic, .07)
 socket_plate = principled('Socket shutter plate', (.70, .70, .68), .35)
 hole = principled('Dark socket aperture', (.01, .01, .01), .8)
@@ -454,106 +474,80 @@ sw.inputs['Emission Color'].default_value = (1, .06, .02, 1)
 sw.inputs['Emission Strength'].default_value = 1.6
 links.new(sw.outputs[0], nodes.new('ShaderNodeOutputMaterial').inputs['Surface'])
 box('Illuminated rocker switch', (strip_c.x+1.33, strip_c.y, strip_c.z+.215), (.22, .30, .06), switch_red, .02)
-brick_c = Vector((strip_c.x-.43, strip_c.y, strip_c.z+.20+.17))
-box('USB-C power adapter', brick_c, (.33, .34, .34), white_plastic, .035)
-port_top = brick_c + Vector((0, 0, .17))
-box('Adapter USB-C plug boot', port_top + Vector((0, 0, .055)), (.10, .056, .11), white_plastic, .016)
-box('Adapter strain relief', port_top + Vector((0, 0, .14)), (.06, .06, .07), braid, .012)
+# USB-A and USB-C charging ports on the long side facing the desk; the iPad cable uses USB-C.
+side_y = strip_c.y - .29
+box('Strip USB-A port', (strip_c.x+.62, side_y-.003, strip_c.z), (.125, .02, .05), hole, .004)
+box('Strip USB-C port', (strip_c.x+1.00, side_y-.003, strip_c.z), (.088, .02, .032), hole, .012)
+port = Vector((strip_c.x+1.00, side_y, strip_c.z))
+strip_plug_end = usb_c_plug('Strip USB-C plug', Matrix.Translation(port) @ Matrix.Rotation(-math.pi/2, 4, 'Z'), 'Y')
 cord_points = [strip_c + Vector((1.62, 0, -.1)), strip_c + Vector((2.05, .25, -.17)),
-               Vector((19.35, 8.9, floor+.03)), Vector((18.95, 12.5, floor+.03)), Vector((18.85, 15.0, floor+.03))]
+               Vector((19.30, 9.9, floor+.03)), Vector((18.95, 12.8, floor+.03)), Vector((18.85, 15.0, floor+.03))]
 tube('Power strip cord to the wall', cord_points, .032, white_plastic)
 
-# --- rope simulation ---------------------------------------------------------------------------
+# --- the cable path ----------------------------------------------------------------------------
+# Built from tangent-continuous pieces, the way a stiff braided cable actually settles:
+# out of the port, a soft droop to the desk, one lazy curve, a 2.5 cm bend over the back edge
+# (a stiff cable stands slightly off the edge), a plumb hang, a J onto the floor, an S to the strip.
 bpy.context.view_layer.update()
 R = .019                                   # 3.8 mm braided cable
-L0 = .05                                   # 5 mm segments
 tm = tablet.matrix_world
 exit_dir = (tm.to_3x3() @ Vector((1, 0, 0))).normalized()
-start = tm @ Vector((1.63, 0, 0))
-head = [start + exit_dir*(i*L0) for i in range(4)]                 # strain relief stays straight
-tail = [port_top + Vector((0, 0, .175 + (3-i)*L0)) for i in range(4)]
-control = [head[-1], head[-1] + exit_dir*.35 + Vector((0, -.05, -.25)),
-           Vector((18.55, .55, top+R)), Vector((19.25, 1.75, top+R)), Vector((18.95, 3.35, top+R)),
-           Vector((18.72, 4.40, top+.02)), Vector((18.66, 4.62, floor+2.2)),
-           Vector((18.45, 5.15, floor+R)), Vector((17.85, 5.75, floor+R)), tail[0] + Vector((0, -.12, .25)), tail[0]]
+start = ipad_plug_end
 
-def catmull(points, n):
-    pts = [points[0]] + points + [points[-1]]
+def bez(p0, p1, p2, p3, n=40):
+    t = np.linspace(0, 1, n)[:, None]
+    p0, p1, p2, p3 = (np.array(v) for v in (p0, p1, p2, p3))
+    return (1-t)**3*p0 + 3*(1-t)**2*t*p1 + 3*(1-t)*t**2*p2 + t**3*p3
+
+def hermite_chain(points, tangents, n=40):
     out = []
-    for i in range(1, len(pts)-2):
-        p0, p1, p2, p3 = (np.array(pts[j]) for j in (i-1, i, i+1, i+2))
-        for t in np.linspace(0, 1, n, endpoint=False):
-            out.append(.5*((2*p1) + (-p0+p2)*t + (2*p0-5*p1+4*p2-p3)*t*t + (-p0+3*p1-3*p2+p3)*t**3))
-    out.append(np.array(points[-1]))
-    return np.array(out)
+    for (a, b), (ta, tb) in zip(zip(points, points[1:]), zip(tangents, tangents[1:])):
+        L = (b - a).length/3
+        out.append(bez(a, a + ta.normalized()*L, b - tb.normalized()*L, b, n)[:-1])
+    out.append(np.array([points[-1]]))
+    return np.vstack(out)
 
-dense = catmull([tuple(v) for v in control], 60)
-seg = np.linalg.norm(np.diff(dense, axis=0), axis=1)
+flat = top + R
+land = Vector((18.72, 1.18, flat))
+desk_pts = [land, Vector((19.42, 1.42, flat)), Vector((19.60, 2.55, flat)), Vector((19.38, 3.72, flat))]
+desk_tan = [Vector((.95, -.28, 0)), Vector((.45, .89, 0)), Vector((-.06, 1, 0)), Vector((-.20, 1, 0))]
+droop = bez(start, start + exit_dir*.42, land - desk_tan[0].normalized()*.55, land, 50)
+lying = hermite_chain(desk_pts, desk_tan, 45)
+# Over the edge: arc of radius 2.5 cm in the plane of travel, from flat to hanging.
+edge_y, bend = 4.22, .25
+drift = desk_tan[-1].x/desk_tan[-1].y
+x_e = desk_pts[-1].x + drift*(edge_y-desk_pts[-1].y)
+arc_t = np.linspace(0, math.pi/2, 30)
+over = np.stack([x_e + drift*np.sin(arc_t)*bend, edge_y + bend*np.sin(arc_t), flat - bend + bend*np.cos(arc_t)], 1)
+hang_top = Vector(over[-1])
+hang_bottom = Vector((hang_top.x - .05, hang_top.y + .07, floor + .45))
+hang = bez(hang_top, hang_top + Vector((0, 0, -2.0)), hang_bottom + Vector((0, 0, 2.0)), hang_bottom, 30)
+floor_dir = Vector((-.45, 1, 0)).normalized()
+j_end = hang_bottom + floor_dir*.55
+j_end.z = floor + R
+jbend = bez(hang_bottom, hang_bottom + Vector((0, 0, -.30)), j_end - floor_dir*.30, j_end, 30)
+to_port = [j_end, Vector((18.60, 5.95, floor+R)), Vector((port.x, 6.50, floor+R))]
+to_port_t = [floor_dir, Vector((.25, 1, 0)), Vector((0, 1, 0))]
+run = hermite_chain(to_port, to_port_t, 40)
+plug_end = strip_plug_end
+rise = bez(run[-1], Vector(run[-1]) + Vector((0, .24, 0)), plug_end - Vector((0, .22, 0)), plug_end, 30)
+path = np.vstack([droop[:-1], lying[:-1], over[:-1], hang[:-1], jbend[:-1], run[:-1], rise])
+# Resample evenly (5 mm) so the tube has uniform detail.
+seg = np.linalg.norm(np.diff(path, axis=0), axis=1)
 arc = np.concatenate([[0], np.cumsum(seg)])
-slack = 1.035
-count = int(arc[-1]*slack/L0)
-samples = np.linspace(0, arc[-1], count+1)
-pos = np.stack([np.interp(samples, arc, dense[:, k]) for k in range(3)], 1)
-rng = np.random.default_rng(11)
-pos[:, :2] += rng.normal(0, .002, (len(pos), 2))
-P = np.vstack([np.array(head[:-1]), pos, np.array(tail[1:])])
-n = len(P)
-pin_head, pin_tail = len(head)-1, len(tail)-1
-fixed = np.zeros(n, bool); fixed[:pin_head+1] = True; fixed[-(pin_tail+1):] = True
-anchor = P.copy()
-prev = P.copy()
-rest_bend = 2*L0*np.cos(np.radians(rng.uniform(0, 7, n))/2)       # mild coil memory
-g = np.array([0, 0, -98.1])*(1/300)**2
-desk_c = np.array([x, y-.005, top-.15]); desk_h = np.array([4.625, 2.775, .15]); er_ = .055
-
-def collide(p):
-    q = np.abs(p - desk_c) - (desk_h - er_)
-    qpos = np.maximum(q, 0)
-    outside = np.linalg.norm(qpos, axis=1)
-    d = outside + np.minimum(q.max(1), 0) - er_
-    hit = d < R
-    if hit.any():
-        nrm = np.where(outside[:, None] > 1e-9, np.sign(p-desk_c)*qpos/np.maximum(outside, 1e-9)[:, None], 0)
-        inside = outside <= 1e-9
-        if inside.any():
-            ax = q[inside].argmax(1)
-            nn = np.zeros((inside.sum(), 3)); nn[np.arange(len(ax)), ax] = np.sign((p-desk_c)[inside][np.arange(len(ax)), ax])
-            nrm[inside] = nn
-        p[hit] += nrm[hit]*(R - d[hit])[:, None]
-    low = p[:, 2] < floor + R
-    p[low, 2] = floor + R
-    return hit | low
-
-for step in range(1800):
-    vel = (P - prev)*.985
-    prev = P.copy()
-    P = P + vel + g
-    rest = P.copy()
-    for it in range(22):
-        for parity in (0, 1):
-            i = np.arange(parity, n-1, 2)
-            dvec = P[i+1]-P[i]; dl = np.linalg.norm(dvec, axis=1)
-            corr = ((dl-L0)/np.maximum(dl, 1e-9))[:, None]*dvec*.5
-            P[i] += corr; P[i+1] -= corr
-        for group in ((0, 1), (2, 3)):
-            i = np.array([k for k in range(n-2) if k % 4 in group])
-            dvec = P[i+2]-P[i]; dl = np.linalg.norm(dvec, axis=1)
-            short = dl < rest_bend[i+1]
-            corr = ((dl-rest_bend[i+1])/np.maximum(dl, 1e-9))[:, None]*dvec*.5*.22*short[:, None]
-            P[i] += corr; P[i+2] -= corr
-        P[fixed] = anchor[fixed]
-        contact = collide(P)
-        # Static friction (braid on oiled wood / floor): a resting point barely slides sideways.
-        P[contact, :2] = rest[contact, :2] + (P[contact, :2]-rest[contact, :2])*.18
-    prev[contact] = P[contact]
-    P[fixed] = anchor[fixed]
-
+samples = np.linspace(0, arc[-1], int(arc[-1]/.05)+1)
+P = np.stack([np.interp(samples, arc, path[:, k]) for k in range(3)], 1)
+# The braid has a faint memory of being coiled: millimetre-scale waviness along the length.
+wob = np.random.default_rng(5).normal(0, 1, (len(P), 2))
+for _ in range(30):
+    wob[1:-1] = (wob[:-2] + wob[1:-1] + wob[2:])/3
+wob *= .010/np.abs(wob).max()
+on_surface = (np.abs(P[:, 2]-flat) < .002) | (np.abs(P[:, 2]-(floor+R)) < .002)
+fade = np.minimum(np.arange(len(P)), np.arange(len(P))[::-1])/12
+P[:, :2] += wob*np.clip(fade, 0, 1)[:, None]*on_surface[:, None]
 np.save(str(base_dir/'tex'/'.cable-debug.npy'), P)
-points = [Vector(p) for p in P[::2]]
-if (n-1) % 2:
-    points.append(Vector(P[-1]))
-tube('White braided USB-C charging cable', points, R, braid)
-print('cable', n, 'points', round(float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())*10, 1), 'cm')
+tube('White braided USB-C charging cable', [Vector(p) for p in P[::2]] + [Vector(P[-1])], R, braid)
+print('cable', len(P), 'points', round(float(seg.sum())*10, 1), 'cm')
 
 # ----------------------------------------------------------------------------------------------
 # 6. Notebook paper: fibres, slight translucency, pen grooves under the writing, faint
