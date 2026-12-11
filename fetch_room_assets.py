@@ -18,7 +18,8 @@ def asset_data(asset):
             *((destination/asset/name,value) for name,value in data['include'].items())]
 
 textures = {'rough_linen': ('Diffuse','nor_gl','Rough','Displacement'),
-            'natural_walnut_veneer': ('Diffuse','nor_gl','Rough')}
+            'natural_walnut_veneer': ('Diffuse','nor_gl','Rough'),
+            'jersey_melange': ('Diffuse','nor_gl','Rough','Displacement')}
 resolution = {'natural_walnut_veneer': '4k'}
 
 def texture_data(asset):
@@ -42,6 +43,19 @@ with ThreadPoolExecutor(max_workers=8) as pool:
     paths = [item for manifest in pool.map(asset_data,assets) for item in manifest]
     paths += [item for manifest in pool.map(texture_data,textures) for item in manifest]
     list(pool.map(download,paths))
-print(f'Verified {len(paths)} asset files.')
+
+# Blender Studio "Human Base Meshes" bundle (CC0): the realistic hand is the start of the trackpad hand.
+hbm = destination/'human-base-meshes'/'hbm.zip'
+hbm_sha = '811f43accbb31a88266d932f8f5563b2d13586fca0ba2693aad1f5fe582b3515'
+if not (hbm.exists() and hashlib.sha256(hbm.read_bytes()).hexdigest() == hbm_sha):
+    hbm.parent.mkdir(parents=True,exist_ok=True)
+    subprocess.run([curl,*options[:-1],'600','-o',str(hbm),
+                    'https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip'],check=True)
+    if hashlib.sha256(hbm.read_bytes()).hexdigest() != hbm_sha:
+        raise RuntimeError('File verification failed: '+str(hbm))
+if not (hbm.parent/'human-base-meshes-bundle-v1.4.1').exists():
+    import zipfile
+    zipfile.ZipFile(hbm).extractall(hbm.parent)
+print(f'Verified {len(paths)+1} asset files.')
 
 

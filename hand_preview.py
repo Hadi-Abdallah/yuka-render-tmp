@@ -1,0 +1,56 @@
+# Preview stills of the touchpad hand in the film scene.
+#   blender -b room-tablet-v2.blend -P hand_preview.py -- film:330,film:560,close:450
+# view:frame pairs. film = the clip's camera (focus moved to the touchpad); close = a nearer camera,
+# as if the phone filming were held just over the shoulder. The phone and its stand are hidden
+# (NOPHONE=0 keeps them). Output: OUT/hand_<view>_<frame>.exr and .jpg (through post2.py).
+# Env: PCT (default 35), SPP (default 24), OUT (default preview/)
+import os, sys, subprocess
+from pathlib import Path
+import bpy
+from mathutils import Vector
+
+base_dir = str(Path(__file__).resolve().parent)
+shots = [(v, int(f)) for v, f in (x.split(':') for x in sys.argv[sys.argv.index('--')+1].split(','))]
+scene = bpy.context.scene
+exec(open(base_dir+'/hand_scene.py').read())
+
+if os.environ.get('NOPHONE', '1') == '1':
+    def hide(o):
+        o.hide_render = True; o.hide_viewport = True
+        for c in o.children:
+            hide(c)
+    hide(bpy.data.objects['yaw'])
+
+frames = sorted({f for _, f in shots})
+arm, ob, nails, sleeve, log = setup(frames)
+for row in log:
+    print('POSE', row)
+
+scene.render.engine = 'CYCLES'
+scene.cycles.device = 'CPU'
+scene.cycles.samples = int(os.environ.get('SPP', 24))
+scene.cycles.use_denoising = True
+scene.render.resolution_percentage = int(os.environ.get('PCT', 35))
+scene.render.image_settings.file_format = 'OPEN_EXR'
+scene.render.image_settings.color_depth = '16'
+out = Path(os.environ.get('OUT', 'preview')); out.mkdir(exist_ok=True)
+film = scene.camera
+focus = bpy.data.objects.new('Hand focus', None); scene.collection.objects.link(focus)
+focus.location = (-0.42, -0.95, 0.15)
+film.data.dof.focus_object = focus
+close = bpy.data.objects.new('Close camera', film.data.copy()); scene.collection.objects.link(close)
+close.data.animation_data_clear()
+close.data.dof.focus_object = focus
+close.location = (0.55, -4.9, 2.55)
+close.rotation_euler = (Vector((-0.45, -0.75, 0.05))-close.location).to_track_quat('-Z', 'Y').to_euler()
+exrs = []
+for view, f in shots:
+    scene.frame_set(f)
+    scene.camera = film if view == 'film' else close
+    p = str((out/f'hand_{view}_{f}.exr').resolve())
+    scene.render.filepath = p
+    bpy.ops.render.render(write_still=True)
+    exrs.append(p)
+subprocess.run(['python3', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import cv2, post2; '
+                '[cv2.imwrite(p[:-4] + ".jpg", post2.finish(p)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 93]) '
+                'for p in sys.argv[2:]]', base_dir, *exrs], check=True)
