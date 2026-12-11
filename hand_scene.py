@@ -5,7 +5,7 @@
 # The index fingertip follows hand_motion.py's finger path on the pad (the cursor in the screen recording
 # is the result of that finger), the thumb clicks the left button, the wrist rests on the desk in front
 # of the laptop and the forearm, in a charcoal knit sleeve, runs back to the lower right of the frame.
-import bpy, math, json, sys
+import bpy, math, json, sys, os
 import numpy as np
 from mathutils import Matrix, Vector, Euler
 
@@ -17,15 +17,16 @@ import hand_motion
 PAD_C = Vector((-0.42, -0.7025, 0.002))           # touch area centre on the pad's top surface
 BTN = ((-0.96, -0.46), (-1.06, -0.95), 0.003)      # left button (x range, y range, top z), inset a little
 DESK_Z = -0.185
-REACH_FWD = 0.14                                  # hand sits 14 mm further forward than the relaxed index needs (thumb over the button)
-SKIN_SRGB = (172, 121, 92)
+WRIST_LIFT = 0.08                                 # wrist floats 8 mm over the desk: flatter hand, flatter index
+REACH_FWD = 0.06                                  # hand sits 14 mm further forward than the relaxed index needs (thumb over the button)
+SKIN_SRGB = (222, 178, 142)                       # light wheat (hinti) skin, the owner's tone
 
-BASE = {  # relaxed touchpad pose: index forward, the others curled under a little, thumb out to the side
-    'index.1': (-6,), 'index.2': (-20,), 'index.3': (-12,),
-    'middle.1': (-16, -2), 'middle.2': (-38,), 'middle.3': (-20,),
-    'ring.1': (-20, -4), 'ring.2': (-44,), 'ring.3': (-22,),
-    'pinky.1': (-22, -7), 'pinky.2': (-46,), 'pinky.3': (-22,),
-    'thumb.1': (0, 0), 'thumb.2': (-6,), 'thumb.3': (-8,),
+BASE = {  # relaxed touchpad pose: fingers close together, index forward with a soft curve, the others curled under
+    'index.1': (-10, -3), 'index.2': (-20,), 'index.3': (-13,),
+    'middle.1': (-24, 1), 'middle.2': (-40,), 'middle.3': (-22,),
+    'ring.1': (-30, 5), 'ring.2': (-46,), 'ring.3': (-24,),
+    'pinky.1': (-34, 10), 'pinky.2': (-50,), 'pinky.3': (-22,),
+    'thumb.1': (-5, 3), 'thumb.2': (-14,), 'thumb.3': (-20,),
 }
 
 def lin(c):
@@ -76,85 +77,141 @@ def mix_rgb(nt, fac, a, b, loc, blend='MIX'):
     return m.outputs[2]
 
 def skin_material():
+    """Dry, matte skin: a broad soft specular (no oily sheen), strong tonal variation like real
+    skin (warmer, redder knuckles and fingertips, lighter palm, darker creases, blotches, faint
+    veins), pores and fine skin lines breaking up the highlight."""
     m = bpy.data.materials.new('Hand skin')
     nt = m.node_tree; L = nt.links
     bsdf = nt.nodes['Principled BSDF']
-    rest = attr_node(nt, 'rest', (-1600, 0), 'Vector')
-    dorsal = attr_node(nt, 'dorsal', (-1600, -200))
-    jt = attr_node(nt, 'joint_t', (-1600, -400))
-    jk = attr_node(nt, 'joint_k', (-1600, -600))
-    bed = attr_node(nt, 'nailbed', (-1600, -800))
-    base = tuple(lin(c) for c in SKIN_SRGB)+(1,)
-    palm = (lin(205), lin(150), lin(122), 1)
-    # mottling: two scales of noise in rest space so it sticks to the skin
-    n1 = node(nt, 'ShaderNodeTexNoise', (-1300, 300), Scale=9.0, Detail=4.0, Roughness=0.55)
-    L.new(rest, n1.inputs['Vector'])
-    n2 = node(nt, 'ShaderNodeTexNoise', (-1300, 100), Scale=55.0, Detail=3.0, Roughness=0.6)
-    L.new(rest, n2.inputs['Vector'])
-    mott = math_node(nt, 'MULTIPLY_ADD', n1.outputs['Fac'], 0.5, (-1100, 300))
-    mott.node.inputs[2].default_value = 0.75     # ~0.98..1.25
-    col = mix_rgb(nt, n2.outputs['Fac'], (base[0]*0.93, base[1]*0.9, base[2]*0.9, 1), (base[0]*1.06, base[1]*1.05, base[2]*1.04, 1), (-900, 200))
-    col = mix_rgb(nt, mott, col, (1, 1, 1, 1), (-700, 200), 'MULTIPLY')
-    # palm side lighter and pinker
-    palmf = math_node(nt, 'MULTIPLY_ADD', dorsal, -2.2, (-1300, -200)); palmf.node.inputs[2].default_value = -0.35
-    palmf = math_node(nt, 'MINIMUM', palmf, 1.0, (-1150, -200)); palmf = math_node(nt, 'MAXIMUM', palmf, 0.0, (-1000, -200))
-    col = mix_rgb(nt, palmf, col, palm, (-500, 200))
-    # darker, slightly redder knuckles on the back of the fingers
-    g = math_node(nt, 'DIVIDE', jt, 0.07, (-1300, -400))
-    g = math_node(nt, 'MULTIPLY', g, g, (-1150, -400))
-    g = math_node(nt, 'MULTIPLY', g, -1.0, (-1000, -400))
-    g = math_node(nt, 'EXPONENT', g, None, (-850, -400))
-    dors = math_node(nt, 'MULTIPLY_ADD', dorsal, 2.5, (-1150, -250)); dors.node.inputs[2].default_value = -0.4
-    dors = math_node(nt, 'MINIMUM', dors, 1.0, (-1000, -250)); dors = math_node(nt, 'MAXIMUM', dors, 0.0, (-850, -250))
-    knk = math_node(nt, 'MULTIPLY', g, dors, (-700, -400))
-    jk_on = math_node(nt, 'GREATER_THAN', jk, 0.5, (-850, -600))
-    knk = math_node(nt, 'MULTIPLY', knk, jk_on, (-550, -400))
-    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', knk, 0.55, (-400, -400)), col, (base[0]*0.72, base[1]*0.6, base[2]*0.58, 1), (-300, 200))
-    # nail beds: pink under the plate
-    col = mix_rgb(nt, bed, col, (lin(214), lin(140), lin(130), 1), (-100, 200))
+    rest = attr_node(nt, 'rest', (-2000, 0), 'Vector')
+    dorsal = attr_node(nt, 'dorsal', (-2000, -200))
+    jt = attr_node(nt, 'joint_t', (-2000, -400))
+    jk = attr_node(nt, 'joint_k', (-2000, -600))
+    bed = attr_node(nt, 'nailbed', (-2000, -800))
+    tipn = attr_node(nt, 'tipness', (-2000, -1000))
+    def rgb(c):
+        return (lin(c[0]), lin(c[1]), lin(c[2]), 1)
+    base = rgb(SKIN_SRGB)
+    def clamp01(x, loc):
+        return math_node(nt, 'MAXIMUM', math_node(nt, 'MINIMUM', x, 1.0, loc), 0.0, (loc[0]+120, loc[1]))
+    def madd(x, a, b, loc):
+        o = math_node(nt, 'MULTIPLY_ADD', x, a, loc); o.node.inputs[2].default_value = b
+        return o
+    def gauss(x, w, loc):
+        g = math_node(nt, 'DIVIDE', x, w, loc); g = math_node(nt, 'MULTIPLY', g, g, (loc[0]+120, loc[1]))
+        g = math_node(nt, 'MULTIPLY', g, -1.0, (loc[0]+240, loc[1]))
+        return math_node(nt, 'EXPONENT', g, None, (loc[0]+360, loc[1]))
+    # blotches: large soft patches of warmer/cooler and lighter/darker skin
+    n1 = node(nt, 'ShaderNodeTexNoise', (-1700, 400), Scale=3.5, Detail=3.0, Roughness=0.5)
+    n2 = node(nt, 'ShaderNodeTexNoise', (-1700, 200), Scale=14.0, Detail=4.0, Roughness=0.6)
+    n3 = node(nt, 'ShaderNodeTexNoise', (-1700, 0), Scale=90.0, Detail=2.0, Roughness=0.5)
+    for n_ in (n1, n2, n3):
+        L.new(rest, n_.inputs['Vector'])
+    col = mix_rgb(nt, n1.outputs['Fac'], (base[0]*0.88, base[1]*0.86, base[2]*0.88, 1), (base[0]*1.08, base[1]*1.02, base[2]*0.96, 1), (-1400, 300))
+    # n2: slightly redder patches
+    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', n2.outputs['Fac'], 0.5, (-1400, 150)), col, rgb((222, 168, 142)), (-1250, 300))
+    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', n3.outputs['Fac'], 0.6, (-1250, 100)), col, (base[0]*0.9, base[1]*0.84, base[2]*0.8, 1), (-1100, 300))
+    # palm and palm-side of the fingers: lighter, pinker
+    palmf = clamp01(madd(dorsal, -2.2, -0.35, (-1700, -260)), (-1550, -260))
+    col = mix_rgb(nt, palmf, col, rgb((238, 200, 182)), (-950, 300))
+    # back of the fingers: knuckle skin darker and redder, with creases
+    dors = clamp01(madd(dorsal, 2.5, -0.4, (-1700, -330)), (-1550, -330))
+    jk_on = math_node(nt, 'GREATER_THAN', jk, 0.5, (-1700, -600))
+    knk = math_node(nt, 'MULTIPLY', math_node(nt, 'MULTIPLY', gauss(jt, 0.08, (-1700, -450)), dors, (-1200, -450)), jk_on, (-1050, -450))
+    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', knk, 0.75, (-900, -450)), col, rgb((204, 146, 124)), (-800, 300))
+    # fingertips and around the nails flushed
+    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', tipn, 0.55, (-900, -1000)), col, rgb((232, 160, 142)), (-650, 300))
+    col = mix_rgb(nt, bed, col, rgb((232, 158, 150)), (-500, 300))
+    # faint veins on the back of the hand (cell edges of a coarse Voronoi, masked)
+    vor = node(nt, 'ShaderNodeTexVoronoi', (-1700, -1250), Scale=5.0, Randomness=1.0)
+    vor.feature = 'DISTANCE_TO_EDGE'
+    L.new(rest, vor.inputs['Vector'])
+    vein = math_node(nt, 'SUBTRACT', 1.0, math_node(nt, 'DIVIDE', vor.outputs['Distance'], 0.035, (-1500, -1250)), (-1350, -1250))
+    vein = clamp01(vein, (-1200, -1250))
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ'); sep.location = (-1850, -1450); L.new(rest, sep.inputs[0])
+    # wrist (y ~ -0.2) to just before the knuckles (y ~ 0.8)
+    yband = math_node(nt, 'MULTIPLY', clamp01(madd(sep.outputs['Y'], 3.0, 0.6, (-1700, -1450)), (-1550, -1450)),
+                      clamp01(madd(sep.outputs['Y'], -4.0, 3.2, (-1700, -1550)), (-1550, -1550)), (-1350, -1500))
+    veinm = math_node(nt, 'MULTIPLY', math_node(nt, 'MULTIPLY', vein, yband, (-1050, -1300)), dors, (-900, -1300))
+    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', veinm, 0.22, (-750, -1300)), col, rgb((176, 160, 170)), (-350, 300))
     L.new(col, bsdf.inputs['Base Color'])
+    # dry skin: rough, low specular, no sheen or coat
     bsdf.subsurface_method = 'RANDOM_WALK_SKIN'
     bsdf.inputs['Subsurface Weight'].default_value = 1.0
-    bsdf.inputs['Subsurface Radius'].default_value = (1.0, 0.38, 0.2)
-    bsdf.inputs['Subsurface Scale'].default_value = 0.018
-    bsdf.inputs['Specular IOR Level'].default_value = 0.42
-    bsdf.inputs['Sheen Weight'].default_value = 0.12
-    bsdf.inputs['Sheen Roughness'].default_value = 0.35
-    rough = math_node(nt, 'MULTIPLY_ADD', n2.outputs['Fac'], 0.16, (-300, -100)); rough.node.inputs[2].default_value = 0.36
-    rough = math_node(nt, 'ADD', rough, math_node(nt, 'MULTIPLY', palmf, 0.08, (-450, -150)), (-150, -100))
+    bsdf.inputs['Subsurface Radius'].default_value = (1.0, 0.4, 0.22)
+    bsdf.inputs['Subsurface Scale'].default_value = 0.02
+    bsdf.inputs['Specular IOR Level'].default_value = 0.32
+    bsdf.inputs['Sheen Weight'].default_value = 0.0
+    bsdf.inputs['Coat Weight'].default_value = 0.0
+    rough = madd(n3.outputs['Fac'], 0.14, 0.55, (-500, -100))
+    rough = math_node(nt, 'ADD', rough, math_node(nt, 'MULTIPLY', knk, 0.08, (-650, -150)), (-350, -100))
+    rough = math_node(nt, 'SUBTRACT', rough, math_node(nt, 'MULTIPLY', tipn, 0.06, (-650, -200)), (-200, -100))
     L.new(rough, bsdf.inputs['Roughness'])
-    # micro relief: pores, the fine cross-hatched skin lines, crease lines over the joints
-    vor = node(nt, 'ShaderNodeTexVoronoi', (-1300, -900), Scale=320.0, Randomness=1.0)
-    vor.feature = 'F1'
-    L.new(rest, vor.inputs['Vector'])
-    pores = math_node(nt, 'POWER', vor.outputs['Distance'], 0.5, (-1100, -900))
-    w1 = node(nt, 'ShaderNodeTexWave', (-1300, -1100), Scale=95.0, Distortion=6.0, Detail=3.0)
-    w1.bands_direction = 'DIAGONAL'
-    L.new(rest, w1.inputs['Vector'])
-    w2 = node(nt, 'ShaderNodeTexWave', (-1300, -1300), Scale=110.0, Distortion=5.0, Detail=3.0)
-    w2.bands_direction = 'Z'
-    L.new(rest, w2.inputs['Vector'])
-    hatch = math_node(nt, 'MINIMUM', w1.outputs['Fac'], w2.outputs['Fac'], (-1100, -1150))
-    # joint creases: bands across the finger at joint_t, distorted by noise; dorsal: many fine lines,
-    # palmar: one or two deep folds
-    nz = node(nt, 'ShaderNodeTexNoise', (-1300, -1500), Scale=40.0, Detail=2.0)
+    # micro relief
+    pv = node(nt, 'ShaderNodeTexVoronoi', (-1700, -1700), Scale=330.0, Randomness=1.0)
+    L.new(rest, pv.inputs['Vector'])
+    pores = math_node(nt, 'POWER', pv.outputs['Distance'], 0.5, (-1500, -1700))
+    w1 = node(nt, 'ShaderNodeTexWave', (-1700, -1900), Scale=95.0, Distortion=6.0, Detail=3.0)
+    w1.bands_direction = 'DIAGONAL'; L.new(rest, w1.inputs['Vector'])
+    w2 = node(nt, 'ShaderNodeTexWave', (-1700, -2100), Scale=110.0, Distortion=5.0, Detail=3.0)
+    w2.bands_direction = 'Z'; L.new(rest, w2.inputs['Vector'])
+    hatch = math_node(nt, 'MINIMUM', w1.outputs['Fac'], w2.outputs['Fac'], (-1500, -2000))
+    nz = node(nt, 'ShaderNodeTexNoise', (-1700, -2300), Scale=40.0, Detail=2.0)
     L.new(rest, nz.inputs['Vector'])
-    jd = math_node(nt, 'ADD', jt, math_node(nt, 'MULTIPLY', nz.outputs['Fac'], 0.012, (-1100, -1500)), (-950, -1450))
-    lines = math_node(nt, 'MULTIPLY', jd, 2*math.pi/0.016, (-800, -1450))
-    lines = math_node(nt, 'COSINE', lines, None, (-650, -1450))
-    lines = math_node(nt, 'MULTIPLY', lines, knk, (-500, -1450))
-    deep = math_node(nt, 'DIVIDE', jd, 0.006, (-800, -1650)); deep = math_node(nt, 'MULTIPLY', deep, deep, (-650, -1650))
-    deep = math_node(nt, 'MULTIPLY', deep, -1.0, (-500, -1650)); deep = math_node(nt, 'EXPONENT', deep, None, (-350, -1650))
-    deep = math_node(nt, 'MULTIPLY', deep, math_node(nt, 'MULTIPLY', palmf, jk_on, (-500, -1750)), (-200, -1650))
-    h = math_node(nt, 'MULTIPLY_ADD', pores, 0.5, (-900, -1000)); h.node.inputs[2].default_value = 0.0
-    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', hatch, 0.35, (-900, -1150)), (-700, -1000))
-    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', lines, 0.25, (-350, -1450)), (-500, -1000))
-    h = math_node(nt, 'SUBTRACT', h, math_node(nt, 'MULTIPLY', deep, 1.2, (-100, -1650)), (-300, -1000))
-    bump = node(nt, 'ShaderNodeBump', (-100, -800), Strength=0.22, Distance=0.0012)
+    jd = math_node(nt, 'ADD', jt, math_node(nt, 'MULTIPLY', nz.outputs['Fac'], 0.012, (-1500, -2300)), (-1350, -2250))
+    lines = math_node(nt, 'COSINE', math_node(nt, 'MULTIPLY', jd, 2*math.pi/0.016, (-1200, -2250)), None, (-1050, -2250))
+    lines = math_node(nt, 'MULTIPLY', lines, knk, (-900, -2250))
+    deep = math_node(nt, 'MULTIPLY', gauss(jd, 0.006, (-1200, -2450)), math_node(nt, 'MULTIPLY', palmf, jk_on, (-1000, -2550)), (-700, -2450))
+    h = math_node(nt, 'MULTIPLY', pores, 0.5, (-1300, -1800))
+    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', hatch, 0.4, (-1300, -1950)), (-1100, -1800))
+    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', lines, 0.35, (-800, -2250)), (-900, -1800))
+    h = math_node(nt, 'SUBTRACT', h, math_node(nt, 'MULTIPLY', deep, 1.2, (-550, -2450)), (-700, -1800))
+    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', veinm, 2.0, (-750, -1400)), (-500, -1800))
+    bump = node(nt, 'ShaderNodeBump', (-300, -1500), Strength=0.3, Distance=0.0015)
     L.new(h, bump.inputs['Height'])
     L.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
-    # crease lines also darken a touch
     return m
+
+def add_hair(hand_ob):
+    """fine dark hair on the back of the wrist, hand and the first finger segments, lying flat toward
+    the fingers and the little-finger side; follows the skin through the armature"""
+    mod = hand_ob.modifiers.new('Hair', 'PARTICLE_SYSTEM')
+    i_arm = list(hand_ob.modifiers).index(hand_ob.modifiers['Armature'])
+    hand_ob.modifiers.move(len(hand_ob.modifiers)-1, i_arm+1)
+    ps = mod.particle_system
+    ps.vertex_group_density = 'hair density'
+    ps.vertex_group_length = 'hair density'
+    ps.seed = 5
+    st = ps.settings
+    st.type = 'HAIR'; st.count = int(os.environ.get('HAND_HAIRS', 5200))
+    st.hair_length = 0.085
+    st.emit_from = 'FACE'; st.use_even_distribution = True; st.distribution = 'RAND'
+    st.hair_step = 5
+    st.use_advanced_hair = True
+    st.normal_factor = 0.012
+    st.object_align_factor = (0.008, 0.03, 0.0)
+    st.factor_random = 0.012
+    st.brownian_factor = 0.004
+    st.use_hair_bspline = True
+    st.root_radius = 1.0; st.tip_radius = 0.1; st.radius_scale = 0.00034
+    st.shape = -0.2
+    st.length_random = 0.45
+    st.display_step = 3; st.render_step = 4
+    hm = bpy.data.materials.new('Arm hair')
+    nt = hm.node_tree
+    for n_ in list(nt.nodes):
+        if n_.type == 'BSDF_PRINCIPLED':
+            nt.nodes.remove(n_)
+    hb = nt.nodes.new('ShaderNodeBsdfHairPrincipled')
+    hb.parametrization = 'MELANIN'
+    hb.inputs['Melanin'].default_value = 0.72
+    hb.inputs['Melanin Redness'].default_value = 0.3
+    hb.inputs['Roughness'].default_value = 0.35
+    hb.inputs['Radial Roughness'].default_value = 0.4
+    nt.links.new(hb.outputs[0], nt.nodes['Material Output'].inputs['Surface'])
+    hand_ob.data.materials.append(hm)
+    st.material = len(hand_ob.data.materials)
+    return mod
 
 def nail_material():
     m = bpy.data.materials.new('Fingernail')
@@ -175,8 +232,8 @@ def nail_material():
     col = mix_rgb(nt, math_node(nt, 'MULTIPLY', lun, 0.6, (-50, 100)), plate, lunula, (100, 100))
     col = mix_rgb(nt, fe, col, edge, (300, 100))
     L.new(col, bsdf.inputs['Base Color'])
-    bsdf.inputs['Roughness'].default_value = 0.28
-    bsdf.inputs['Coat Weight'].default_value = 0.35
+    bsdf.inputs['Roughness'].default_value = 0.38
+    bsdf.inputs['Coat Weight'].default_value = 0.12
     bsdf.inputs['Coat Roughness'].default_value = 0.2
     bsdf.inputs['Subsurface Weight'].default_value = 0.4
     bsdf.inputs['Subsurface Radius'].default_value = (1.0, 0.5, 0.35)
@@ -233,6 +290,26 @@ def knit_material():
     return m
 
 # ---------------------------------------------------------------- sleeve
+def desk_floor_group():
+    g = bpy.data.node_groups.get('Desk floor')
+    if g:
+        return g
+    g = bpy.data.node_groups.new('Desk floor', 'GeometryNodeTree')
+    g.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+    g.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    nd = g.nodes; L = g.links
+    gi = nd.new('NodeGroupInput'); go = nd.new('NodeGroupOutput')
+    pos = nd.new('GeometryNodeInputPosition')
+    sep = nd.new('ShaderNodeSeparateXYZ'); L.new(pos.outputs[0], sep.inputs[0])
+    mx = nd.new('ShaderNodeMath'); mx.operation = 'MAXIMUM'; mx.inputs[1].default_value = DESK_Z+0.003
+    L.new(sep.outputs['Z'], mx.inputs[0])
+    com = nd.new('ShaderNodeCombineXYZ')
+    L.new(sep.outputs['X'], com.inputs[0]); L.new(sep.outputs['Y'], com.inputs[1]); L.new(mx.outputs[0], com.inputs[2])
+    sp = nd.new('GeometryNodeSetPosition')
+    L.new(gi.outputs[0], sp.inputs['Geometry']); L.new(com.outputs[0], sp.inputs['Position'])
+    L.new(sp.outputs[0], go.inputs[0])
+    return g
+
 def build_sleeve(arm, hand_ob, joints):
     """knit sleeve over the forearm and upper arm, in rest (armature) space: the arm runs along -Y
     from the wrist. Cross sections follow the hand mesh's forearm stub plus ease, with bunching
@@ -271,7 +348,7 @@ def build_sleeve(arm, hand_ob, joints):
         ax += 0.12*grow**1.3; az += 0.10*grow**1.3
         if a_f > 1:
             ax = ax+0.06*min(1, (a_f-1)*3); az = az+0.10*min(1, (a_f-1)*3)
-        ease_ = 0.035+0.03*min(1, t/0.8)        # sweater ease over the skin
+        ease_ = 0.05+0.045*min(1, t/0.8)        # sweater ease over the skin
         incuff = t < 0.55
         if incuff:
             ease_ = 0.018+0.01*(t/0.55)
@@ -279,11 +356,14 @@ def build_sleeve(arm, hand_ob, joints):
             th = 2*math.pi*j/nring
             # folds: bunched rings above the cuff, fading up the forearm
             f = 0.0
-            if 0.5 < t < 2.0:
-                amp = 0.022*math.sin(math.pi*(t-0.5)/1.5)
-                for k in range(3):
-                    f += amp*math.sin(t*2*math.pi/(0.20+0.05*k)+fold_ph[k, 0]+0.9*math.sin(th*(k+1)+fold_ph[k, 1]))*(0.6+0.4*math.cos(th-fold_ph[k, 2]))
-                f = max(f, -0.012)
+            if 0.45 < t < 2.6:
+                # compression folds: irregular rings that wander around the arm, strongest a hand's
+                # width above the cuff; plus a couple of long diagonal drag folds
+                amp = 0.034*math.sin(math.pi*(t-0.45)/2.15)**0.7
+                for k in range(5):
+                    f += amp/(1+0.35*k)*math.sin(t*2*math.pi/(0.17+0.06*k)+fold_ph[k, 0]+1.3*math.sin(th*(1+k % 3)+fold_ph[k, 1]))*(0.55+0.45*math.cos(th-fold_ph[k, 2]))
+                f = max(f, -0.016)
+            f += 0.012*math.sin(3*th+t*2.4+fold_ph[6, 0])*min(1, t/0.6)*(1 if t < length-0.3 else 0)
             r_x = ax+ease_+f; r_z = az+ease_+f
             # bottom flattens a little (lies on the desk / gravity)
             x = cx+r_x*math.cos(th)
@@ -321,6 +401,8 @@ def build_sleeve(arm, hand_ob, joints):
         if u > 0: gU.add([vi], u, 'REPLACE')
     sol = ob.modifiers.new('Knit thickness', 'SOLIDIFY'); sol.thickness = 0.022; sol.offset = 1; sol.use_rim = True
     ob.modifiers.new('Armature', 'ARMATURE').object = arm
+    # the sleeve lies on the desk: nothing goes below the desk top, so the underside flattens there
+    gm = ob.modifiers.new('Rests on the desk', 'NODES'); gm.node_group = desk_floor_group()
     sub = ob.modifiers.new('Subdivision', 'SUBSURF'); sub.levels = 1; sub.render_levels = 2
     return ob
 
@@ -409,7 +491,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
             mid = (lo+hi)/2
             pwb = hand_matrix(mid) @ wb
             floor = DESK_Z if pwb.y < -1.18 else 0.0
-            if pwb.z-(floor+0.006) > 0:
+            if pwb.z-(floor+WRIST_LIFT) > 0:
                 lo = mid
             else:
                 hi = mid
@@ -419,7 +501,8 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         # index fingertip on the target (+ lift)
         T = Vector(P[f])+Vector((0, 0, lift[f]))
         def set_index(a, x):
-            a['index.1'] = (x[0], x[2]); a['index.2'] = (x[1],); a['index.3'] = (0.55*x[1],)
+            # x = (knuckle, curl, spread): the curl spreads over all three joints like a relaxed finger
+            a['index.1'] = (x[0]+0.3*x[1], x[2]); a['index.2'] = (x[1],); a['index.3'] = (0.65*x[1],)
         ang = dict(BASE)
         # other fingers: small sympathetic movement + slow independent drift
         for k, fn in enumerate(('middle', 'ring', 'pinky')):
@@ -427,10 +510,12 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
                 b0 = BASE[f'{fn}.{j}']
                 ang[f'{fn}.{j}'] = (b0[0]+2.5*drift[f, 4+(k % 2)]*(1 if j < 3 else 0.5),)+tuple(b0[1:])
         ang, prev_ix = solve_chain(arm, hand_M, ang, set_index, prev_ix, T, 'index.3', ci,
-                                   reg=[0.002, 0.002, 0.004], lim=np.array([[-55, 20], [-95, -2], [-14, 12]]))
+                                   reg=[0.002, 0.002, 0.004], lim=np.array([[-40, 15], [-75, -4], [-14, 10]]))
         # thumb: rests over the left button, presses it on clicks
         base_t = point_world(arm, hand_M, ang, 'thumb.3', ct)
         bx = min(max(base_t.x, BTN[0][0]), BTN[0][1]); by = min(max(base_t.y, BTN[1][0]), BTN[1][1])
+        # the thumb keeps resting over the left button (only around clicks does the hand move forward
+        # so that it really reaches it)
         Tt = Vector((bx, by, BTN[2]+thumb_h[f]))
         def set_thumb(a, x):
             a['thumb.1'] = (x[0], x[1]); a['thumb.2'] = (x[2],); a['thumb.3'] = (x[2],)
@@ -439,25 +524,31 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         miss = Tt-point_world(arm, hand_M, ang, 'thumb.3', ct)
         return G, hand_M, ang, prev_ix, prev_th, miss, pitch, dx_cm
 
+    # thumb on the button around each click (1 within 5 frames of the press, easing out over 12)
+    wpress = np.zeros(n)
+    for k in path['presses']:
+        for f in range(max(0, k-17), min(n, k+18)):
+            d = abs(f-k)
+            wpress[f] = max(wpress[f], 1.0 if d <= 5 else float(hand_motion.ease(1-(d-5)/12)))
     # pass 1: where the thumb cannot reach the button, the whole hand has to sit further forward;
     # smooth that shift over time
     shift = np.zeros((n, 2))
     for it in range(2):
         need = np.zeros((n, 2))
-        pi_, pt_ = np.array([-6, -20, 0.0]), np.array([0, 0, -6.0])
+        pi_, pt_ = np.array([-4, -20, -3.0]), np.array([0, 0, -6.0])
         for f in range(n):
             *_, pi_, pt_, miss, _, _ = solve_frame(f, shift[f], pi_, pt_)
-            need[f] = (miss.x, miss.y)
+            need[f] = (miss.x*wpress[f], miss.y*wpress[f])
         shift = shift+lowpass(lowpass(need*1.1, 4.0), 4.0)
     frames = range(n) if frames is None else frames
     log = []
-    prev_ix = np.array([-6, -20, 0.0]); prev_th = np.array([0, 0, -6.0])
+    prev_ix = np.array([-4, -20, -3.0]); prev_th = np.array([0, 0, -6.0])
     for f in frames:
         G, hand_M, ang, prev_ix, prev_th, miss, pitch, dx_cm = solve_frame(f, shift[f], prev_ix, prev_th)
         reach = miss.length
         # forearm: from the wrist back to the elbow on the desk, toward the lower right
         W = G @ w_rest
-        E_z = DESK_Z+0.36
+        E_z = DESK_Z+0.30
         dz = E_z-W.z
         dirh = Vector((0.68, -1.0, 0)).normalized()
         dirh.rotate(Matrix.Rotation(math.radians(-0.8*dx_cm), 3, 'Z'))
@@ -483,6 +574,7 @@ def setup(frames=None):
     nails = build_nails(arm, ob, joints)
     sleeve = build_sleeve(arm, ob, joints)
     ob.data.materials.append(skin_material())
+    add_hair(ob)
     nm = nail_material()
     for n in nails:
         n.data.materials.append(nm)

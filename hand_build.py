@@ -131,10 +131,46 @@ def refine_joints(me):
     bm.free()
     return joints
 
+def fill_out(me, joints, finger_gain=0.06, thumb_gain=0.05, soften=6):
+    """The base mesh is a lean, bony hand: fingers a little fuller (radially from the bone axis),
+    the tendon and vein relief on the back of the hand softened (Laplacian smoothing, masked)."""
+    P = np.array([v.co for v in me.vertices])
+    D = []
+    for f in FINGERS:
+        pts = [np.array(p) for p in joints[f]]
+        D.append(seg_dist(P, pts[0], pts[3])[0])
+    D = np.stack(D, 1); near = D.argmin(1)
+    out = P.copy()
+    for i, f in enumerate(FINGERS):
+        pts = [np.array(p) for p in joints[f]]
+        d, t, L = seg_dist(P, pts[0], pts[3])
+        u = (pts[3]-pts[0])/L
+        q = pts[0]+np.clip(t, 0, L)[:, None]*u
+        m = (near == i)*smooth(t, 0.02, 0.15)*(1-smooth(d, 0.12, 0.2))
+        out += (P-q)*(finger_gain*m)[:, None]
+    tp = [np.array(p) for p in joints['thumb']]
+    d, t, L = seg_dist(P, tp[1], tp[3])
+    u = (tp[3]-tp[1])/L; q = tp[1]+np.clip(t, 0, L)[:, None]*u
+    m = smooth(t, 0.0, 0.1)*(1-smooth(d, 0.11, 0.17))*(D.min(1) > d)
+    out += (P-q)*(thumb_gain*m)[:, None]
+    # soften the back of the hand between wrist and knuckles
+    bm = bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table()
+    nbr = [[e.other_vert(v).index for e in v.link_edges] for v in bm.verts]
+    N = np.array([v.normal for v in bm.verts]); bm.free()
+    w = _s(WRIST)
+    mask = smooth(N[:, 2], 0.2, 0.6)*smooth(P[:, 1], w.y+0.05, w.y+0.25)*(1-smooth(P[:, 1], 0.80, 0.95))
+    for k in range(2*soften):                      # Taubin smoothing: no shrinking
+        avg = np.array([out[n].mean(0) if n else out[i] for i, n in enumerate(nbr)])
+        out += (avg-out)*((0.5 if k % 2 == 0 else -0.53)*mask)[:, None]
+    me.vertices.foreach_set('co', out.astype(np.float32).ravel())
+    me.update()
+
 # ---------------------------------------------------------------- build
 def build_hand(name='Trackpad hand'):
     col = collection_for(name)
     me = load_hand_mesh()
+    joints = refine_joints(me)
+    fill_out(me, joints)
     P = np.array([v.co for v in me.vertices])
     nv = len(P)
 
@@ -154,7 +190,6 @@ def build_hand(name='Trackpad hand'):
     b = eb.new('forearm'); b.head = w+Vector((0, -FOREARM_LEN*HAND_SCALE, 0)); b.tail = w; b.align_roll(up)
     b = eb.new('upperarm'); b.head = w+Vector((0, -(FOREARM_LEN+UPPERARM_LEN)*HAND_SCALE, 0)); b.tail = w+Vector((0, -FOREARM_LEN*HAND_SCALE, 0)); b.align_roll(up)
     hand = eb.new('hand'); hand.head = w; hand.tail = _s(FINGERS['middle'][0]); hand.align_roll(up)
-    joints = refine_joints(me)
     for f in FINGERS:
         pts = joints[f]
         parent = hand
@@ -204,7 +239,7 @@ def build_hand(name='Trackpad hand'):
     acc = 0
     seg_len = [np.linalg.norm(tpn[k+1]-tpn[k]) for k in range(3)]
     d0, t0, L0 = seg_dist(P, tpn[0], tpn[1]); d1, t1, _ = seg_dist(P, tpn[1], tpn[2]); d2, t2, _ = seg_dist(P, tpn[2], tpn[3])
-    bw = .05*HAND_SCALE
+    bw = .085*HAND_SCALE
     # parameter along the whole chain via the nearest segment
     tt = np.where((d0 <= d1) & (d0 <= d2), t0, np.where(d1 <= d2, seg_len[0]+t1, seg_len[0]+seg_len[1]+t2))
     c1, c2 = seg_len[0], seg_len[0]+seg_len[1]
@@ -253,6 +288,26 @@ def build_hand(name='Trackpad hand'):
     attr('joint_t', jt); attr('joint_w', jw); attr('joint_k', jk)
     # nail bed mask (filled in by build_nails), knuckle pads
     attr('nailbed', np.zeros(nv))
+    # fingertip flush (last ~third of the distal phalanx) and where the hair grows
+    tip = np.zeros(nv); hair = np.zeros(nv)
+    dors = smooth(N[:, 2], 0.15, 0.45)
+    for f_i, f in enumerate(names):
+        d, t, L = dists[f]
+        mine = (near == f_i)*(1-thumb_w)
+        tip = np.maximum(tip, mine*smooth(t, 0.80*L, 0.97*L))
+        tp_ = np.linalg.norm(fingers_np[f][1]-fingers_np[f][0])
+        hair = np.maximum(hair, mine*dors*0.45*smooth(t, 0.02, 0.06)*(1-smooth(t, tp_*0.75, tp_*0.95)))
+    tip = np.maximum(tip, thumb_w*smooth(tt, c2+0.10, seg_len[0]+seg_len[1]+seg_len[2]))
+    in_hand = (np.max(D, 1) >= 0)*(D.min(1) > 0.10)
+    wy_ = _s(WRIST).y
+    hand_back = dors*(1-thumb_w*0.6)*smooth(P[:, 1], -0.9, -0.6)*(1-smooth(P[:, 1], 0.70, 0.88))
+    hand_back *= np.where(P[:, 1] < wy_, 1.0, 0.55)
+    hair = np.maximum(hair, hand_back*in_hand)
+    hair = np.maximum(hair, thumb_w*dors*0.3*smooth(tt, 0.1, 0.2)*(1-smooth(tt, c1, c1+0.05)))
+    attr('tipness', tip)
+    vg = ob.vertex_groups.new(name='hair density')
+    for i in np.nonzero(hair > 0.02)[0]:
+        vg.add([int(i)], float(hair[i]), 'REPLACE')
     ob.modifiers.new('Armature', 'ARMATURE').object = arm
     sub = ob.modifiers.new('Subdivision', 'SUBSURF'); sub.levels = 1; sub.render_levels = 2
     sub.quality = 3

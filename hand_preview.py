@@ -1,7 +1,7 @@
 # Preview stills of the touchpad hand in the film scene.
 #   blender -b room-tablet-v2.blend -P hand_preview.py -- film:330,film:560,close:450
 # view:frame or view:first-last pairs. film = the clip's camera (focus moved to the touchpad); close = a nearer camera,
-# as if the phone filming were held just over the shoulder. The phone and its stand are hidden
+# as if the phone filming were held just over the shoulder; macro = a close look at the hand. The phone and its stand are hidden
 # (NOPHONE=0 keeps them). Output: OUT/hand_<view>_<frame>.exr and .jpg (through post2.py).
 # Env: PCT (default 35), SPP (default 24), OUT (default preview/)
 import os, sys, subprocess
@@ -47,10 +47,16 @@ close.data.animation_data_clear()
 close.data.dof.focus_object = focus
 close.location = (0.55, -4.9, 2.55)
 close.rotation_euler = (Vector((-0.45, -0.75, 0.05))-close.location).to_track_quat('-Z', 'Y').to_euler()
+macro = bpy.data.objects.new('Hand macro camera', film.data.copy()); scene.collection.objects.link(macro)
+macro.data.animation_data_clear(); macro.data.lens = 55
+macro.data.dof.focus_object = None; macro.data.dof.focus_distance = 3.25; macro.data.dof.aperture_fstop = 5.6
+macro.location = (0.55, -3.65, 1.85)
+macro.rotation_euler = (Vector((-0.42, -1.3, 0.05))-macro.location).to_track_quat('-Z', 'Y').to_euler()
+cams = {'film': film, 'close': close, 'macro': macro}
 exrs = []
 for view, f in shots:
     scene.frame_set(f)
-    scene.camera = film if view == 'film' else close
+    scene.camera = cams[view]
     p = str((out/f'hand_{view}_{f:04d}.exr').resolve())
     exrs.append(p)
     if os.path.exists(p):
