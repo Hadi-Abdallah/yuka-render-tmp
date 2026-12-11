@@ -17,3 +17,12 @@ Note: cropped EXRs (BORDER) read as black through ffmpeg; load them in Blender i
 Approved, do not change: books, no plant, trackpad position, mug size, coffee traces, warm shelf light.
 Camera move: owner asked for a seamless loop. Path now ends at rest on the opening pose (frame 648 == frame 0); phone close-up key moved 24.6 -> 22.8 s; shake fades into its start over the last 3 s; screen band step is 2*pi*22/648 so it loops too. Screen recordings themselves do not loop (empty cup -> finished drink).
 Send progress images often; keep usage economical.
+
+# Second desk + iPad (branch codex/tablet-room-preview)
+Added in another session (Codex, Nov 29-30): a second desk in the same room ("Second desk | YukaLab" collection, around x=16, y=1.55, top z=-0.32) with an iPad on a low folding cover, a drawer, a blue pen, a used pencil, a plastic chair, and an open green "Pedia" notebook with French ruling and ringed sheets. The iPad plays tablet.mp4 (Dar Al Otoor perfume site, 1376x1032). The desk lamp was removed; the bounce light is neutral.
+## Rebuild (verified identical: 1111 objects, same positions/vertex counts as the Codex file)
+1. `python fetch_room_assets.py room-assets` (Poly Haven CC0: plastic_monobloc_chair_01, stationery_supplies).
+2. `blender -b room.blend --python-exit-code 1 -P rebuild_tablet_scene.py` -> writes room-tablet-v2.blend next to room.blend (~20 s, seeded, deterministic). Needs laptop.mp4, phone.mp4, tablet.mp4 next to it.
+3. Review stills: `blender -b room-tablet-v2.blend -P render_pedia_review.py` (frames 924 and 931, writes notebook-review/).
+preview-codex/ has the last two review stills (made before the final notebook-crease fix) and the Pedia cover reference.
+Continue from here: the owner works with Claude only from now on.
