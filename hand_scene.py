@@ -205,7 +205,7 @@ def knit_material():
         return t
     d = tex('diff', (-1100, 300), False)
     # the scan is blue melange: keep its light/dark heather, make it charcoal
-    hsv = node(nt, 'ShaderNodeHueSaturation', (-800, 300), Saturation=0.12, Value=0.26)
+    hsv = node(nt, 'ShaderNodeHueSaturation', (-800, 300), Saturation=0.15, Value=0.17)
     L.new(d.outputs['Color'], hsv.inputs['Color'])
     cuff = attr_node(nt, 'cuff', (-1100, 600))
     col = mix_rgb(nt, math_node(nt, 'MULTIPLY', cuff, 0.25, (-700, 600)), hsv.outputs['Color'], (0.012, 0.012, 0.013, 1), (-500, 300))
@@ -213,7 +213,7 @@ def knit_material():
     r = tex('rough', (-1100, 0))
     rr = math_node(nt, 'MULTIPLY_ADD', r.outputs['Color'], 0.3, (-800, 0)); rr.node.inputs[2].default_value = 0.68
     L.new(rr, bsdf.inputs['Roughness'])
-    bsdf.inputs['Sheen Weight'].default_value = 0.7
+    bsdf.inputs['Sheen Weight'].default_value = 0.35
     bsdf.inputs['Sheen Roughness'].default_value = 0.45
     bsdf.inputs['Sheen Tint'].default_value = (0.55, 0.55, 0.6, 1)
     bsdf.inputs['Specular IOR Level'].default_value = 0.25
@@ -396,7 +396,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
     def solve_frame(f, shift, prev_ix, prev_th):
         H = Vector(Href[f])+Vector((shift[0], shift[1], 0))
         dx_cm = (H.x-PAD_C.x)*10
-        yaw = math.radians(10-1.6*dx_cm+1.2*drift[f, 0])
+        yaw = math.radians(14-1.6*dx_cm+1.2*drift[f, 0])
         roll = math.radians(9+1.5*drift[f, 1])
         def hand_matrix(pitch):
             # rigid move G of the rest hand: base-pose index contact -> H, then yaw/pitch/roll about it
@@ -459,7 +459,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         W = G @ w_rest
         E_z = DESK_Z+0.36
         dz = E_z-W.z
-        dirh = Vector((0.40, -1.0, 0)).normalized()
+        dirh = Vector((0.68, -1.0, 0)).normalized()
         dirh.rotate(Matrix.Rotation(math.radians(-0.8*dx_cm), 3, 'Z'))
         horiz = math.sqrt(max(L_f**2-dz**2, 0.1))
         E = Vector((W.x+dirh.x*horiz, W.y+dirh.y*horiz, E_z))
@@ -470,7 +470,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
             return M
         hand_up = (hand_M.to_3x3() @ Vector((0, 0, 1)))
         fore_M = bone_frame(E, W, hand_up)
-        S = E+Vector((0.75, -1.35, 2.1)).normalized()*L_u
+        S = E+Vector((1.55, -0.85, 1.45)).normalized()*L_u
         upper_M = bone_frame(S, E, Vector((0, 0, 1)))
         apply_pose(arm, hand_M, ang, fore_M, upper_M)
         key_pose(arm, f)

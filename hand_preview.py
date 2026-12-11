@@ -1,6 +1,6 @@
 # Preview stills of the touchpad hand in the film scene.
 #   blender -b room-tablet-v2.blend -P hand_preview.py -- film:330,film:560,close:450
-# view:frame pairs. film = the clip's camera (focus moved to the touchpad); close = a nearer camera,
+# view:frame or view:first-last pairs. film = the clip's camera (focus moved to the touchpad); close = a nearer camera,
 # as if the phone filming were held just over the shoulder. The phone and its stand are hidden
 # (NOPHONE=0 keeps them). Output: OUT/hand_<view>_<frame>.exr and .jpg (through post2.py).
 # Env: PCT (default 35), SPP (default 24), OUT (default preview/)
@@ -10,7 +10,11 @@ import bpy
 from mathutils import Vector
 
 base_dir = str(Path(__file__).resolve().parent)
-shots = [(v, int(f)) for v, f in (x.split(':') for x in sys.argv[sys.argv.index('--')+1].split(','))]
+shots = []
+for x in sys.argv[sys.argv.index('--')+1].split(','):
+    v, f = x.split(':')
+    a, _, b = f.partition('-')
+    shots += [(v, k) for k in range(int(a), int(b or a)+1)]
 scene = bpy.context.scene
 exec(open(base_dir+'/hand_scene.py').read())
 
@@ -47,10 +51,12 @@ exrs = []
 for view, f in shots:
     scene.frame_set(f)
     scene.camera = film if view == 'film' else close
-    p = str((out/f'hand_{view}_{f}.exr').resolve())
+    p = str((out/f'hand_{view}_{f:04d}.exr').resolve())
+    exrs.append(p)
+    if os.path.exists(p):
+        continue
     scene.render.filepath = p
     bpy.ops.render.render(write_still=True)
-    exrs.append(p)
 subprocess.run(['python3', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import cv2, post2; '
                 '[cv2.imwrite(p[:-4] + ".jpg", post2.finish(p)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 93]) '
                 'for p in sys.argv[2:]]', base_dir, *exrs], check=True)
