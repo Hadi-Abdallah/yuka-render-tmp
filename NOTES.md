@@ -26,3 +26,8 @@ Added in another session (Codex, Nov 29-30): a second desk in the same room ("Se
 3. Review stills: `blender -b room-tablet-v2.blend -P render_pedia_review.py` (frames 924 and 931, writes notebook-review/).
 preview-codex/ has the last two review stills (made before the final notebook-crease fix) and the Pedia cover reference.
 Continue from here: the owner works with Claude only from now on.
+## Claude session (Dec 11)
+- Blender 5.3.1 used (5.3.0 is not needed). The rebuild gives 1112 objects (982 room + 130 second desk); the 1111 above was probably a miscount.
+- Notebook: pupil's French maths homework in blue ballpoint (`python3 pedia_handwriting.py` -> tex/pedia-handwriting.png, font fonts/PlaywriteFRTrad.ttf, OFL). Orientation kept: it reads upright from the chair side (camera side). `PEDIA_TURN=180` turns it for tests.
+- Curtain: cloth-simulated linen on a rod with ring clips. `blender -b --factory-startup -P curtain_sim.py` (~3 min) -> tex/curtain-drape.npz (committed, so the rebuild does not re-simulate). Texture: Poly Haven rough_linen 2k (fetch_room_assets.py downloads it).
+- Quick previews (~25-45 s per view): `blender -b room-tablet-v2.blend -P preview_second_desk.py -- desk,pedia,room,curtain` (PCT, SPP, HQ=1 for full quality ~7 min/view; OUT dir, default preview/).
