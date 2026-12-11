@@ -16,8 +16,12 @@ HAND_SCALE = 0.93                       # 20.5 cm -> 19 cm wrist crease to middl
 HB = Path(base_dir)/'room-assets/human-base-meshes/human-base-meshes-bundle-v1.4.1/human_base_meshes_bundle.blend'
 JERSEY = Path(base_dir)/'room-assets/jersey_melange/textures'
 
+# the owner's hand is slimmer than the base mesh: narrower (x) and a little thinner (z), same length
+SLIM_X, SLIM_Z, SLIM_XC = 0.90, 0.93, -0.15
+SLIM = Matrix.Translation((SLIM_XC, 0, 0)) @ Matrix.Diagonal((SLIM_X, 1, SLIM_Z, 1)) @ Matrix.Translation((-SLIM_XC, 0, 0))
+
 def _s(v):
-    return Vector(v)*HAND_SCALE
+    return SLIM @ (Vector(v)*HAND_SCALE)
 
 # ---------------------------------------------------------------- joints (unscaled hand-local units)
 # read off top/side orthographic views of the base mesh; tips are the mesh extremes.
@@ -61,7 +65,7 @@ def load_hand_mesh():
     bpy.data.objects.remove(src_ob)
     me.name = 'Trackpad hand skin'
     R = Matrix(((-1, 0, 0), (0, 0, -1), (0, -1, 0))).to_4x4()
-    me.transform(Matrix.Scale(10*HAND_SCALE, 4) @ R)
+    me.transform(SLIM @ Matrix.Scale(10*HAND_SCALE, 4) @ R)
     for p in me.polygons:
         p.use_smooth = True
     return me
@@ -131,7 +135,7 @@ def refine_joints(me):
     bm.free()
     return joints
 
-def fill_out(me, joints, finger_gain=0.06, thumb_gain=0.05, soften=6):
+def fill_out(me, joints, finger_gain=0.0, thumb_gain=0.0, soften=6):
     """The base mesh is a lean, bony hand: fingers a little fuller (radially from the bone axis),
     the tendon and vein relief on the back of the hand softened (Laplacian smoothing, masked)."""
     P = np.array([v.co for v in me.vertices])
@@ -222,7 +226,8 @@ def build_hand(name='Trackpad hand'):
     tpn = fingers_np['thumb']
     dth = np.min(np.stack([seg_dist(P, tpn[k], tpn[k+1])[0] for k in range(3)], 1), 1)
     dmeta = seg_dist(P, np.array(_s(WRIST)), fingers_np['index'][0])[0]
-    thumb_w = smooth(np.minimum(dmeta, D.min(1))-dth, -0.02, 0.10)*smooth(seg_dist(P, tpn[0], tpn[3])[1], -0.05, 0.25)
+    # wide, soft border so the web between thumb and index stretches instead of folding
+    thumb_w = smooth(np.minimum(dmeta, D.min(1))-dth, -0.06, 0.16)*smooth(seg_dist(P, tpn[0], tpn[3])[1], -0.10, 0.30)
     for f_i, f in enumerate(names):
         pts = fingers_np[f]
         d, t, L = dists[f]
@@ -296,19 +301,24 @@ def build_hand(name='Trackpad hand'):
         mine = (near == f_i)*(1-thumb_w)
         tip = np.maximum(tip, mine*smooth(t, 0.80*L, 0.97*L))
         tp_ = np.linalg.norm(fingers_np[f][1]-fingers_np[f][0])
-        hair = np.maximum(hair, mine*dors*0.45*smooth(t, 0.02, 0.06)*(1-smooth(t, tp_*0.75, tp_*0.95)))
+        hair = np.maximum(hair, mine*dors*0.6*smooth(t, 0.04, 0.09)*(1-smooth(t, tp_*0.7, tp_*0.92)))
     tip = np.maximum(tip, thumb_w*smooth(tt, c2+0.10, seg_len[0]+seg_len[1]+seg_len[2]))
     in_hand = (np.max(D, 1) >= 0)*(D.min(1) > 0.10)
     wy_ = _s(WRIST).y
     hand_back = dors*(1-thumb_w*0.6)*smooth(P[:, 1], -0.9, -0.6)*(1-smooth(P[:, 1], 0.70, 0.88))
-    hand_back *= np.where(P[:, 1] < wy_, 1.0, 0.55)
+    # dense on the wrist, sparse over the middle of the back of the hand, a bit more toward the little finger
+    hand_back *= np.where(P[:, 1] < wy_, 1.0, 0.3+0.25*smooth(P[:, 0], -0.2, 0.35))
     hair = np.maximum(hair, hand_back*in_hand)
     hair = np.maximum(hair, thumb_w*dors*0.3*smooth(tt, 0.1, 0.2)*(1-smooth(tt, c1, c1+0.05)))
+    # patchy, like real body hair
+    patch = 0.55+0.45*np.sin(P[:, 0]*23+1.3)*np.sin(P[:, 1]*19+0.4)*np.sin(P[:, 2]*17+2.1+P[:, 0]*7)
+    hair *= np.clip(patch, 0.15, 1)
     attr('tipness', tip)
     vg = ob.vertex_groups.new(name='hair density')
     for i in np.nonzero(hair > 0.02)[0]:
         vg.add([int(i)], float(hair[i]), 'REPLACE')
-    ob.modifiers.new('Armature', 'ARMATURE').object = arm
+    am = ob.modifiers.new('Armature', 'ARMATURE'); am.object = arm
+    am.use_deform_preserve_volume = True                 # dual quaternion: no pinched knuckles/thumb web
     sub = ob.modifiers.new('Subdivision', 'SUBSURF'); sub.levels = 1; sub.render_levels = 2
     sub.quality = 3
     ob['joints'] = {f: [list(p) for p in joints[f]] for f in joints}

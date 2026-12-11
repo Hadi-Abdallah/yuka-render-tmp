@@ -17,6 +17,7 @@ import hand_motion
 PAD_C = Vector((-0.42, -0.7025, 0.002))           # touch area centre on the pad's top surface
 BTN = ((-0.96, -0.46), (-1.06, -0.95), 0.003)      # left button (x range, y range, top z), inset a little
 DESK_Z = -0.185
+VEINS = 0.0                                        # the Voronoi vein net read as a pattern; off
 WRIST_LIFT = 0.08                                 # wrist floats 8 mm over the desk: flatter hand, flatter index
 REACH_FWD = 0.06                                  # hand sits 14 mm further forward than the relaxed index needs (thumb over the button)
 SKIN_SRGB = (222, 178, 142)                       # light wheat (hinti) skin, the owner's tone
@@ -133,7 +134,7 @@ def skin_material():
     yband = math_node(nt, 'MULTIPLY', clamp01(madd(sep.outputs['Y'], 3.0, 0.6, (-1700, -1450)), (-1550, -1450)),
                       clamp01(madd(sep.outputs['Y'], -4.0, 3.2, (-1700, -1550)), (-1550, -1550)), (-1350, -1500))
     veinm = math_node(nt, 'MULTIPLY', math_node(nt, 'MULTIPLY', vein, yband, (-1050, -1300)), dors, (-900, -1300))
-    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', veinm, 0.22, (-750, -1300)), col, rgb((176, 160, 170)), (-350, 300))
+    col = mix_rgb(nt, math_node(nt, 'MULTIPLY', veinm, VEINS*0.22, (-750, -1300)), col, rgb((176, 160, 170)), (-350, 300))
     L.new(col, bsdf.inputs['Base Color'])
     # dry skin: rough, low specular, no sheen or coat
     bsdf.subsurface_method = 'RANDOM_WALK_SKIN'
@@ -166,7 +167,7 @@ def skin_material():
     h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', hatch, 0.4, (-1300, -1950)), (-1100, -1800))
     h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', lines, 0.35, (-800, -2250)), (-900, -1800))
     h = math_node(nt, 'SUBTRACT', h, math_node(nt, 'MULTIPLY', deep, 1.2, (-550, -2450)), (-700, -1800))
-    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', veinm, 2.0, (-750, -1400)), (-500, -1800))
+    h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', veinm, VEINS*2.0, (-750, -1400)), (-500, -1800))
     bump = node(nt, 'ShaderNodeBump', (-300, -1500), Strength=0.3, Distance=0.0015)
     L.new(h, bump.inputs['Height'])
     L.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
@@ -183,19 +184,28 @@ def add_hair(hand_ob):
     ps.vertex_group_length = 'hair density'
     ps.seed = 5
     st = ps.settings
-    st.type = 'HAIR'; st.count = int(os.environ.get('HAND_HAIRS', 5200))
-    st.hair_length = 0.085
-    st.emit_from = 'FACE'; st.use_even_distribution = True; st.distribution = 'RAND'
-    st.hair_step = 5
+    st.type = 'HAIR'; st.count = int(os.environ.get('HAND_HAIRS', 1500))
+    st.hair_length = 0.06
+    st.emit_from = 'FACE'; st.use_even_distribution = False; st.distribution = 'RAND'
+    st.hair_step = 6
     st.use_advanced_hair = True
-    st.normal_factor = 0.012
-    st.object_align_factor = (0.008, 0.03, 0.0)
-    st.factor_random = 0.012
-    st.brownian_factor = 0.004
+    # lying almost flat toward the fingers and the little-finger side, each hair a little different
+    st.normal_factor = 0.01
+    st.object_align_factor = (0.01, 0.03, 0.0)
+    st.factor_random = 0.022
+    st.brownian_factor = 0.006
     st.use_hair_bspline = True
-    st.root_radius = 1.0; st.tip_radius = 0.1; st.radius_scale = 0.00034
-    st.shape = -0.2
-    st.length_random = 0.45
+    st.length_random = 0.65
+    # follicles in small groups of 1-3, hairs gently curved
+    st.child_type = 'SIMPLE'
+    st.child_percent = 2; st.rendered_child_count = 2
+    st.child_radius = 0.012; st.child_roundness = 0.6
+    st.child_length = 0.85; st.child_length_threshold = 0.3
+    st.clump_factor = 0.15
+    st.kink = 'WAVE'; st.kink_amplitude = 0.004; st.kink_frequency = 1.3; st.kink_shape = 0.2
+    st.roughness_1 = 0.004; st.roughness_endpoint = 0.003
+    st.root_radius = 1.0; st.tip_radius = 0.05; st.radius_scale = 0.00024
+    st.shape = -0.3
     st.display_step = 3; st.render_step = 4
     hm = bpy.data.materials.new('Arm hair')
     nt = hm.node_tree
@@ -204,9 +214,11 @@ def add_hair(hand_ob):
             nt.nodes.remove(n_)
     hb = nt.nodes.new('ShaderNodeBsdfHairPrincipled')
     hb.parametrization = 'MELANIN'
-    hb.inputs['Melanin'].default_value = 0.72
-    hb.inputs['Melanin Redness'].default_value = 0.3
-    hb.inputs['Roughness'].default_value = 0.35
+    hb.inputs['Melanin'].default_value = 0.6
+    hb.inputs['Melanin Redness'].default_value = 0.28
+    hb.inputs['Random Color'].default_value = 0.25
+    hb.inputs['Roughness'].default_value = 0.42
+    hb.inputs['Random Roughness'].default_value = 0.3
     hb.inputs['Radial Roughness'].default_value = 0.4
     nt.links.new(hb.outputs[0], nt.nodes['Material Output'].inputs['Surface'])
     hand_ob.data.materials.append(hm)
@@ -514,9 +526,11 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         # thumb: rests over the left button, presses it on clicks
         base_t = point_world(arm, hand_M, ang, 'thumb.3', ct)
         bx = min(max(base_t.x, BTN[0][0]), BTN[0][1]); by = min(max(base_t.y, BTN[1][0]), BTN[1][1])
-        # the thumb keeps resting over the left button (only around clicks does the hand move forward
-        # so that it really reaches it)
-        Tt = Vector((bx, by, BTN[2]+thumb_h[f]))
+        # between clicks the thumb rests relaxed on the laptop's front edge (no strain on the thumb web);
+        # around a click it goes onto the left button and the hand moves forward a little to reach it
+        Tb = Vector((bx, by, BTN[2]+thumb_h[f]))
+        Tr = Vector((base_t.x, max(base_t.y, -1.21), 0.025))
+        Tt = Tr.lerp(Tb, wpress[f])
         def set_thumb(a, x):
             a['thumb.1'] = (x[0], x[1]); a['thumb.2'] = (x[2],); a['thumb.3'] = (x[2],)
         ang, prev_th = solve_chain(arm, hand_M, ang, set_thumb, prev_th, Tt, 'thumb.3', ct,
