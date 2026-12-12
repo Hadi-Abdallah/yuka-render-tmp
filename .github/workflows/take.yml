@@ -19,11 +19,10 @@ jobs:
           sha256sum -c sum
       - uses: actions/upload-artifact@v4
         with: {name: blender, path: "*.tar.xz", retention-days: 2, compression-level: 0}
-  frames:
+  scene:
     needs: blender
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    strategy: {fail-fast: false, matrix: {job: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]}}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -31,8 +30,25 @@ jobs:
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq libxrender1 libxi6 libxkbcommon0 libgl1 libegl1 libsm6 libxxf86vm1 libxfixes3
           tar xJf blender-5.3.0-linux-x64.tar.xz
-          python fetch_room_assets.py room-assets
+          for k in 1 2 3; do SKIP_HAND_MESHES=1 python fetch_room_assets.py room-assets && break; sleep 30; done
+          SKIP_HAND_MESHES=1 python fetch_room_assets.py room-assets
           ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py
+      - uses: actions/upload-artifact@v4
+        with: {name: scene, path: "room-tablet-v2.blend\nroom-assets/\ntex/camera-frames.json", retention-days: 2, compression-level: 0}
+  frames:
+    needs: scene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy: {fail-fast: false, matrix: {job: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: blender}
+      - uses: actions/download-artifact@v4
+        with: {name: scene}
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq libxrender1 libxi6 libxkbcommon0 libgl1 libegl1 libsm6 libxxf86vm1 libxfixes3
+          tar xJf blender-5.3.0-linux-x64.tar.xz
           ./blender-5.3.0-linux-x64/blender -b room-tablet-v2.blend -t 4 --python-exit-code 1 -P render_take.py -- ${{ matrix.job }} 24
       - if: always()
         run: pip install -q numpy opencv-python-headless OpenEXR && python finish_frames.py rend final

@@ -45,6 +45,9 @@ with ThreadPoolExecutor(max_workers=8) as pool:
     list(pool.map(download,paths))
 
 # Blender Studio "Human Base Meshes" bundle (CC0): the realistic hand is the start of the trackpad hand.
+import os
+if os.environ.get('SKIP_HAND_MESHES'):        # the hand is shelved; the take does not need them
+    print(f'Verified {len(paths)} asset files (hand meshes skipped).'); sys.exit(0)
 hbm = destination/'human-base-meshes'/'hbm.zip'
 hbm_sha = '811f43accbb31a88266d932f8f5563b2d13586fca0ba2693aad1f5fe582b3515'
 if not (hbm.exists() and hashlib.sha256(hbm.read_bytes()).hexdigest() == hbm_sha):
