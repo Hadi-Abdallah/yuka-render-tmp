@@ -1,9 +1,14 @@
 name: Final take (room + second desk, filmed look, sound)
-# Started by hand only (Actions > this workflow > Run workflow): it is long.
-on: {workflow_dispatch: {}}
+# Long: runs only by hand, or on a push to the preview branch whose commit message has [render take]
+# (workflow_dispatch needs the file on the default branch).
+on:
+  workflow_dispatch: {}
+  push: {branches: [codex/tablet-room-preview]}
+concurrency: {group: take, cancel-in-progress: false}
 permissions: {contents: read, actions: read}
 jobs:
   blender:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[render take]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
