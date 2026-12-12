@@ -18,17 +18,22 @@ PAD_C = Vector((-0.42, -0.7025, 0.002))           # touch area centre on the pad
 FINGER_Y = 0.07                                   # the finger works 7 mm above the pad centre (hand stays clear of the front edge)
 BTN = ((-0.96, -0.46), (-1.06, -0.95), 0.003)      # left button (x range, y range, top z), inset a little
 DESK_Z = -0.185
+DETAIL_GAIN = 1.5                                 # strength of the filmed skin detail (gamma on the ratio)
 VEINS = 0.0                                        # the Voronoi vein net read as a pattern; off
 WRIST_LIFT = 0.08                                 # wrist floats 8 mm over the desk: flatter hand, flatter index
 REACH_FWD = 0.0                                  # hand sits 14 mm further forward than the relaxed index needs (thumb over the button)
+YAW0 = float(os.environ.get("HAND_YAW", 30))          # fingers turned this far left of straight ahead (the owner: ~30)
+SKIN_DETAIL = os.path.join(base_dir, 'tex/hand-skin-detail.png')   # the owner's own skin (hand_skin.py); optional
 SKIN_SRGB = (222, 178, 142)                       # light wheat (hinti) skin, the owner's tone
 
-BASE = {  # relaxed touchpad pose: fingers close together, index forward with a soft curve, the others curled under
-    'index.1': (-10, -3), 'index.2': (-20,), 'index.3': (-13,),
-    'middle.1': (-24, 1), 'middle.2': (-40,), 'middle.3': (-22,),
-    'ring.1': (-30, 5), 'ring.2': (-46,), 'ring.3': (-24,),
-    'pinky.1': (-34, 10), 'pinky.2': (-50,), 'pinky.3': (-22,),
-    'thumb.1': (-5, 3), 'thumb.2': (-14,), 'thumb.3': (-20,),
+BASE = {  # the owner's own touchpad pose, measured from their phone video (hand_fit.py, median over 790 frames):
+    # index hooked and tapping with the fingertip, the other fingers fanned out a little and arched,
+    # knuckles less bent toward the little finger, the thumb almost straight
+    'index.1': (-38, 6), 'index.2': (-29,), 'index.3': (-35,),
+    'middle.1': (-22, 3), 'middle.2': (-30,), 'middle.3': (-14,),
+    'ring.1': (-8, 1), 'ring.2': (-26,), 'ring.3': (-28,),
+    'pinky.1': (3, -3), 'pinky.2': (-30,), 'pinky.3': (-38,),
+    'thumb.1': (9, 21), 'thumb.2': (-4,), 'thumb.3': (-7,),
 }
 
 def lin(c):
@@ -136,6 +141,22 @@ def skin_material():
                       clamp01(madd(sep.outputs['Y'], -4.0, 3.2, (-1700, -1550)), (-1550, -1550)), (-1350, -1500))
     veinm = math_node(nt, 'MULTIPLY', math_node(nt, 'MULTIPLY', vein, yband, (-1050, -1300)), dors, (-900, -1300))
     col = mix_rgb(nt, math_node(nt, 'MULTIPLY', veinm, VEINS*0.22, (-750, -1300)), col, rgb((176, 160, 170)), (-350, 300))
+    # the owner's own skin detail, baked from their phone video into the hand's UVs (hair, pores, knuckle
+    # wrinkles, tendons, small veins and the local colour changes, around 1.0): it replaces the procedural
+    # blotches' fine part and drives a little of the relief
+    det_lum = None
+    if os.path.exists(SKIN_DETAIL):
+        im = bpy.data.images.load(SKIN_DETAIL, check_existing=True)
+        im.colorspace_settings.name = 'Non-Color'
+        uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'; uvn.location = (-1000, 700)
+        tx = nt.nodes.new('ShaderNodeTexImage'); tx.image = im; tx.location = (-800, 700); tx.interpolation = 'Cubic'
+        L.new(uvn.outputs['UV'], tx.inputs['Vector'])
+        two = mix_rgb(nt, 1.0, tx.outputs['Color'], (2.0, 2.0, 2.0, 1), (-550, 650), 'MULTIPLY')
+        gam = nt.nodes.new('ShaderNodeGamma'); gam.location = (-400, 650); gam.inputs['Gamma'].default_value = DETAIL_GAIN
+        L.new(two, gam.inputs['Color'])
+        col = mix_rgb(nt, 1.0, col, gam.outputs['Color'], (-250, 400), 'MULTIPLY')
+        bw = nt.nodes.new('ShaderNodeRGBToBW'); bw.location = (-400, 550); L.new(two, bw.inputs['Color'])
+        det_lum = bw.outputs['Val']
     L.new(col, bsdf.inputs['Base Color'])
     # dry skin: rough, low specular, no sheen or coat
     bsdf.subsurface_method = 'RANDOM_WALK_SKIN'
@@ -169,6 +190,8 @@ def skin_material():
     h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', lines, 0.35, (-800, -2250)), (-900, -1800))
     h = math_node(nt, 'SUBTRACT', h, math_node(nt, 'MULTIPLY', deep, 1.2, (-550, -2450)), (-700, -1800))
     h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', veinm, VEINS*2.0, (-750, -1400)), (-500, -1800))
+    if det_lum is not None:       # dark hair and creases in the filmed skin sit a little lower
+        h = math_node(nt, 'ADD', h, math_node(nt, 'MULTIPLY', det_lum, 0.8, (-650, -1650)), (-450, -1700))
     bump = node(nt, 'ShaderNodeBump', (-300, -1500), Strength=0.3, Distance=0.0015)
     L.new(h, bump.inputs['Height'])
     L.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
@@ -185,7 +208,7 @@ def add_hair(hand_ob):
     ps.vertex_group_length = 'hair density'
     ps.seed = 5
     st = ps.settings
-    st.type = 'HAIR'; st.count = int(os.environ.get('HAND_HAIRS', 1500))
+    st.type = 'HAIR'; st.count = int(os.environ.get('HAND_HAIRS', 0 if os.path.exists(SKIN_DETAIL) else 1500))
     st.hair_length = 0.06
     st.emit_from = 'FACE'; st.use_even_distribution = False; st.distribution = 'RAND'
     st.hair_step = 6
@@ -531,6 +554,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
     L_f = FOREARM_LEN*HAND_SCALE; L_u = UPPERARM_LEN*HAND_SCALE
     w_rest = _s(WRIST)
     last_imiss = [(0.0, 0.0)]
+    prev_pr = [(math.radians(20), 0.0)]
     P_hand = np.array([v.co for v in hand_ob.data.vertices])
     gh = hand_ob.vertex_groups['hand'].index
     palm_pts = [hand_ob.data.vertices[i].co.copy() for i in range(len(P_hand))
@@ -539,33 +563,42 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
     def solve_frame(f, shift, prev_ix, prev_th):
         H = Vector(Href[f])+Vector((shift[0], shift[1], 0))
         dx_cm = (H.x-PAD_C.x)*10
-        yaw = math.radians(14-1.6*dx_cm+1.2*drift[f, 0])
-        roll = math.radians(9+1.5*drift[f, 1])
-        def hand_matrix(pitch):
+        yaw = math.radians(YAW0-1.6*dx_cm+1.2*drift[f, 0])
+        roll_d = math.radians(1.5*drift[f, 1])
+        def hand_matrix(pitch, roll):
             # rigid move G of the rest hand: base-pose index contact -> H, then yaw/pitch/roll about it
-            R = (Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Rotation(pitch, 4, 'X') @ Matrix.Rotation(roll, 4, 'Y'))
+            R = (Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Rotation(pitch, 4, 'X') @ Matrix.Rotation(roll+roll_d, 4, 'Y'))
             return Matrix.Translation(H+Vector((drift[f, 2], drift[f, 3], 0))*0.004) @ R @ Matrix.Translation(-c_rest+Vector((0, REACH_FWD, 0)))
-        # pitch so that the bottom of the wrist rests on the desk (or the laptop edge if over it);
-        # pitching the fingers up lowers the wrist
-        lo, hi = math.radians(-35), math.radians(40)
-        for _ in range(30):
-            mid = (lo+hi)/2
-            Gm = hand_matrix(mid)
+        # pitch and roll of the hand, the way the owner holds it: with the thumb in its relaxed (filmed) pose
+        # its tip hangs against the laptop's front face; the wrist stays above the desk (or the deck if
+        # over the laptop) and the palm out of the laptop
+        Ttr = Vector((0, -1.205, -0.07))
+        def place_res(x):
+            Gm = hand_matrix(x[0], x[1])
+            tt = Gm @ (fk(arm, hand_rest, BASE, 'thumb.3') @ ct)
             pwb = Gm @ wb
             floor = DESK_Z if pwb.y < -1.18 else 0.0
-            palm_ok = all(box_depth(Gm @ v) < 0.0012 for v in palm_pts)
-            if pwb.z-(floor+WRIST_LIFT) > 0 and palm_ok:
-                lo = mid
-            else:
-                hi = mid
-        pitch = (lo+hi)/2
-        G = hand_matrix(pitch)
+            pd = max(box_depth(Gm @ v) for v in palm_pts[::3])
+            return np.array([tt.y-Ttr.y, tt.z-Ttr.z, 4*max(0.0, floor+WRIST_LIFT-pwb.z), 6*pd,
+                             0.15*(x[0]-prev_pr[0][0]), 0.15*(x[1]-prev_pr[0][1])])
+        x = np.array(prev_pr[0], float)
+        for _ in range(10):
+            r = place_res(x)
+            J = np.zeros((len(r), 2))
+            for k in range(2):
+                dx = x.copy(); dx[k] += 0.01
+                J[:, k] = (place_res(dx)-r)/0.01
+            x = x-np.linalg.solve(J.T@J+1e-4*np.eye(2), J.T@r)
+            x = np.clip(x, [math.radians(-35), math.radians(-60)], [math.radians(45), math.radians(35)])
+        prev_pr[0] = tuple(x)
+        pitch, roll = x
+        G = hand_matrix(pitch, roll)
         hand_M = G @ hand_rest
         # index fingertip on the target (+ lift)
         T = Vector(P[f])+Vector((0, 0, lift[f]))
         def set_index(a, x):
             # x = (knuckle, curl, spread): the curl spreads over all three joints like a relaxed finger
-            a['index.1'] = (x[0]+0.3*x[1], x[2]); a['index.2'] = (x[1],); a['index.3'] = (0.65*x[1],)
+            a['index.1'] = (x[0]+0.3*x[1], x[2]); a['index.2'] = (x[1],); a['index.3'] = (1.15*x[1],)
         ang = dict(BASE)
         # other fingers: small sympathetic movement + slow independent drift
         for k, fn in enumerate(('middle', 'ring', 'pinky')):
@@ -576,7 +609,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         c_loc = ci
         for _ in range(4):           # the lowest point of the fingertip is the one that touches the pad
             ang, prev_ix = solve_chain(arm, hand_M, ang0, set_index, prev_ix, T, 'index.3', c_loc,
-                                       reg=[0.002, 0.002, 0.004], lim=np.array([[-40, 25], [-75, -4], [-16, 12]]))
+                                       reg=[0.002, 0.002, 0.004], lim=np.array([[-55, 20], [-60, -8], [-8, 16]]))
             c_loc, c = lowest(hand_M, ang, 'index.3')
             if c >= T.z-0.0008:
                 break
@@ -605,16 +638,25 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
                     else:
                         hi_ = mid_
                 ang = clear(lo_)[1]
+            elif w1 > 0.006:
+                # hovering: curl further until the fingertip rests on the keys / deck, as the owner's do
+                lo_, hi_ = 1.0, 2.2
+                if clear(hi_)[0] < 0.003:
+                    for _ in range(14):
+                        mid_ = (lo_+hi_)/2
+                        if clear(mid_)[0] >= 0.003:
+                            lo_ = mid_
+                        else:
+                            hi_ = mid_
+                ang = clear(lo_)[1]
         # thumb: rests over the left button, presses it on clicks
         base_t = point_world(arm, hand_M, ang, 'thumb.3', ct)
         bx = min(max(base_t.x, BTN[0][0]), BTN[0][1]); by = min(max(base_t.y, BTN[1][0]), BTN[1][1])
         # between clicks the thumb rests relaxed on the laptop's front edge (no strain on the thumb web);
         # around a click it goes onto the left button and the hand moves forward a little to reach it
         Tb = Vector((bx, by, BTN[2]+thumb_h[f]))
-        if base_t.y > -1.13:          # over the laptop: rest on the deck in front of the pad
-            Tr = Vector((base_t.x, max(base_t.y, -1.07), 0.05))
-        else:                         # in front of it: hang just clear of the laptop's front edge
-            Tr = Vector((base_t.x, min(base_t.y, -1.25), max(base_t.z, -0.12)))
+        # like the owner's: the thumb hangs down over the laptop's front edge, its pad against the front face
+        Tr = Vector((base_t.x, -1.205, -0.07))
         Tt = Tr.lerp(Tb, wpress[f])
         def set_thumb(a, x):
             a['thumb.1'] = (x[0], x[1]); a['thumb.2'] = (x[2],); a['thumb.3'] = (x[2],)
@@ -631,7 +673,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
                 break
         ct_used = t_loc
         miss = Tt-point_world(arm, hand_M, ang, 'thumb.3', ct_used)
-        if os.environ.get("HAND_DEBUG"): print("CLR", f, round(lowest(hand_M, ang, "index.3")[1]*100, 2), round(T.z*100, 2), np.round(prev_ix, 1), round(math.degrees(pitch), 1))
+        if os.environ.get("HAND_DEBUG"): print("CLR", f, round(lowest(hand_M, ang, "index.3")[1]*100, 2), round(T.z*100, 2), np.round(prev_ix, 1), round(math.degrees(pitch), 1), round(math.degrees(roll), 1))
         return G, hand_M, ang, prev_ix, prev_th, miss, pitch, dx_cm
 
     # thumb on the button around each click (1 within 5 frames of the press, easing out over 12)
@@ -645,7 +687,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
     shift = np.zeros((n, 2))
     for it in range(2):
         need = np.zeros((n, 2))
-        pi_, pt_ = np.array([-4, -20, -3.0]), np.array([0, 0, -6.0])
+        pi_, pt_ = np.array([-29, -29, 6.0]), np.array([0, 0, -6.0])
         for f in range(n):
             *_, pi_, pt_, miss, _, _ = solve_frame(f, shift[f], pi_, pt_)
             imiss_ = last_imiss[0]
@@ -653,7 +695,7 @@ def animate(arm, hand_ob, sleeve, frames=None, path=None):
         shift = shift+lowpass(lowpass(need*1.1, 4.0), 4.0)
     frames = range(n) if frames is None else frames
     log = []
-    prev_ix = np.array([-4, -20, -3.0]); prev_th = np.array([0, 0, -6.0])
+    prev_ix = np.array([-29, -29, 6.0]); prev_th = np.array([0, 0, -6.0])
     for f in frames:
         G, hand_M, ang, prev_ix, prev_th, miss, pitch, dx_cm = solve_frame(f, shift[f], prev_ix, prev_th)
         reach = miss.length

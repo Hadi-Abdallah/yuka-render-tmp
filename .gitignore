@@ -13,3 +13,6 @@ preview/
 *.blend1
 tex/.cable-debug.npy
 hand-guide.mp4
+
+# derived from the owner's own hand video: kept out of the repository
+tex/hand-skin-detail.png
