@@ -759,5 +759,6 @@ for node, filename, start, loop in [
 scene.frame_set(931)
 # Materials, stationery, cable and display realism pass.
 exec(compile(open(base_dir/'second_desk_realism.py').read(),'second_desk_realism.py','exec'),globals())
+exec(compile(open(base_dir/'filmed_look.py').read(),'filmed_look.py','exec'),globals())
 bpy.ops.wm.save_as_mainfile(filepath=str(base_dir/'room-tablet-v2.blend'),compress=True)
 

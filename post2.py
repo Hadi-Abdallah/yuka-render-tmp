@@ -25,12 +25,19 @@ def post(im,i=0):
     g=GR[i%4];g=g[::-1] if i%8>3 else g;g=g[:,::-1] if i%16>7 else g;lum=o.mean(-1,keepdims=True);mono=g.mean(-1,keepdims=True)*1.5
     o=o+(mono*.0105+g*.0055)*(1.15-.85*np.clip(lum,0,1))
     return (np.clip(o,0,1)*255+.5).astype('u1')
-def finish(p,i=0):
+def finish(p,i=0,frame=None):
+    # frames rendered with filmed_look.py's screen UV passes and depth beside them get moire on the screens
+    import moire,re
+    lay=moire.read_layers(p)
     im=exr(p)
     H,W=im.shape[:2]
     if W>1080:
         # supersampled frame: resolve in log so lit text stays crisp
         l=np.log1p(im*6);l=cv2.resize(l,(1080,round(H*1080/W)),interpolation=cv2.INTER_AREA);l=l+(l-cv2.GaussianBlur(l,(0,0),.8))*.35;im=np.expm1(l.clip(0))/6
+    if lay:
+        if frame is None:
+            d=re.findall(r'(\d+)\.exr$',os.path.basename(p)); frame=int(d[0]) if d else i
+        im=moire.apply(im,lay,frame)
     return post(im,i)
 if __name__=='__main__':
     fs=sorted(glob.glob(sys.argv[1]+'/*.exr'));cv2.imwrite(sys.argv[2],np.hstack([finish(f,k)[...,::-1] for k,f in enumerate(fs)]))

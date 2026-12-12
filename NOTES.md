@@ -1,5 +1,5 @@
 # Room clip: working files
-Goal: 27 s, 648 frames, 24 fps, 1080x1920, must look 100% filmed: laptop + phone in a blue/violet room. No audio.
+Goal: 27 s, 648 frames, 24 fps, 1080x1920, must look 100% filmed: laptop + phone in a blue/violet room. Sound: make_sound.py (see "Filmed look" below).
 ## Setup on Linux
 1. Blender 5.3 (linux x64) from download.blender.org, verify the sha256. ffmpeg. pip install opencv-python-headless numpy.
 2. `python setup.py` (unpacks webp textures to png, recordings to cap24/).
@@ -43,3 +43,18 @@ The user's right hand works the Dell touchpad in sync with laptop.mp4. Nothing w
 - Skin: light wheat (owner's tone, SKIN_SRGB in hand_scene.py), dry and matte (owner: no shine), fine dark hair on the wrist, back of the hand and first finger segments (particle hair, HAND_HAIRS env, default 5200). Fingers filled out ~6% and tendons softened (fill_out in hand_build.py). The wrist floats 8 mm over the desk; the thumb rests over the left button and the hand moves forward a little around each click. Sleeve colour: HueSaturation in knit_material().
 - `macro` view in hand_preview.py: close look at the hand (55 mm).
 - Dec 11, later: the owner rated the CG hand 1/10 (it also went into the laptop: fixed, no part penetrates in any frame now). Decision: use the owner's REAL hand, filmed with a phone, composited into the render. `python3 make_hand_guide.py` -> hand-guide.mp4 (not committed): 4 s countdown, white sync frame, laptop.mp4 with a red ring on the cursor and a closing yellow ring before each tap. The owner plays it full screen on their laptop, keeps their pointer on the ring and taps when it closes, while a fixed phone films the hand from behind the right shoulder. Next: camera pose from their trackpad corners (PnP) -> matching Blender camera relative to the Dell pad, hand matte (video segmentation), sync via the white frame, time-warp to the cursor track, grade + contact shadow, handheld shake added in post over the whole frame. The CG hand code stays (hand_*.py) as a fallback.
+
+## Filmed look (Claude, Dec 12): the hand is shelved; these replace it
+Whole take: frames 0-960 (40 s). rebuild_tablet_scene.py execs filmed_look.py last (guarded against applying twice).
+- Shake: shake_from_video.py measured the owner's own handheld phone video (calm parts only, rotation from
+  feature tracking) -> tex/handheld-shake.json (angles only). Scaled to ~0.17 deg rms, soft-limited at 0.45 deg.
+  Replaces room2.py's noise shake on 0-648 and continues over the second desk.
+- One autofocus hunt, frames ~525-560 (focus overshoots and settles, slight lens breathing).
+- Phone: screen off (black glass) until 20.8 s, a notification lights it (tex/lockscreen*.png from lockscreen.py,
+  fonts/ are OFL), dims at 25.0 s, off at 25.7 s. render.py (old room.blend take) would overwrite pscreen: do not use it on room-tablet-v2.blend.
+- Screens: the render writes screen UV AOVs + depth (File Output node 'SCREEN PASSES' -> passes/NNNN_<pass>.exr);
+  moire.py (called by post2.finish) samples each panel's sub-pixel grid at the camera pixels, only where in focus.
+  tex/camera-frames.json (lens/focus/f-number/pose per frame) is written by filmed_look.camera_table().
+- Sound: make_sound.py (room tone, laptop fan, handling from the camera motion, the phone's vibration on its stand at 20.8 s).
+- Final take: .github/workflows/take.yml (manual start only): rebuild, render_take.py in 24 jobs, finish_frames.py
+  (post2 + moire -> PNG) per job, then encode with the sound. Needs pip OpenEXR for the passes.

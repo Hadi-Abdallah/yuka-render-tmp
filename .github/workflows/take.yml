@@ -1,0 +1,53 @@
+name: Final take (room + second desk, filmed look, sound)
+# Started by hand only (Actions > this workflow > Run workflow): it is long.
+on: {workflow_dispatch: {}}
+permissions: {contents: read, actions: read}
+jobs:
+  blender:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - run: |
+          F=blender-5.3.0-linux-x64.tar.xz; U=https://download.blender.org/release/Blender5.3
+          echo "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05  $F" > sum
+          for k in 1 2 3 4 5 6 7 8; do curl -sSfL -C - --retry 3 --retry-all-errors -o $F $U/$F && sha256sum -c sum && break; sleep 10; done
+          sha256sum -c sum
+      - uses: actions/upload-artifact@v4
+        with: {name: blender, path: "*.tar.xz", retention-days: 2, compression-level: 0}
+  frames:
+    needs: blender
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy: {fail-fast: false, matrix: {job: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: blender}
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq libxrender1 libxi6 libxkbcommon0 libgl1 libegl1 libsm6 libxxf86vm1 libxfixes3
+          tar xJf blender-5.3.0-linux-x64.tar.xz
+          python fetch_room_assets.py room-assets
+          ./blender-5.3.0-linux-x64/blender -b room.blend -t 4 --python-exit-code 1 -P rebuild_tablet_scene.py
+          ./blender-5.3.0-linux-x64/blender -b room-tablet-v2.blend -t 4 --python-exit-code 1 -P render_take.py -- ${{ matrix.job }} 24
+      - if: always()
+        run: pip install -q numpy opencv-python-headless OpenEXR && python finish_frames.py rend final
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "take-${{ matrix.job }}", path: final/, retention-days: 4, compression-level: 0}
+  final:
+    needs: frames
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: take-*, path: final, merge-multiple: true}
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg && pip install -q numpy
+          test $(ls final/*.png | wc -l) -eq 961
+          python make_sound.py sound.wav
+          ffmpeg -v error -y -framerate 24 -i final/%04d.png -i sound.wav -map 0:v -map 1:a \
+            -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v libx264 -preset slow -crf 11 \
+            -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac -b:a 160k -shortest -movflags +faststart yuka-take.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: FINAL-VIDEO, path: "yuka-take.mp4", retention-days: 30}
