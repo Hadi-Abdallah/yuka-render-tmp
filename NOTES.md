@@ -61,3 +61,7 @@ Whole take: frames 0-960 (40 s). rebuild_tablet_scene.py execs filmed_look.py la
 - Library: library_realism.py (exec'd before filmed_look): same books and order, but not flush (depth/skew/gaps),
   rounder spines with a varnish sheen, per-volume age, worn head/tail, gold foil partly metallic, stamping pressed in,
   dust on what faces up, two smaller volumes lying flat in the bottom-right compartment.
+- Desk layout (desk_layout.py, exec'd before filmed_look): phone + stand 13 cm right of where room2.py put them
+  (beside the laptop's corner, turned to the chair); camera keys 0-648 re-planned: the moves in (7.6, 12, 22.8 s)
+  go to the laptop screen, the phone's screen centre sits on the right frame edge (about half of it in).
+  The shelves' light strips are off.

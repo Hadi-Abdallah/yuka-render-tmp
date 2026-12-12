@@ -145,7 +145,8 @@ def camera_table():
         mw = CAM.matrix_world; e = mw.to_euler()
         pose[f] = [round(x, 5) for x in (*mw.translation, *e)]
     json.dump({'sensor_height_mm': cd.sensor_height, 'sensor_fit': cd.sensor_fit, 'unit_mm': 100.0,
-               'frames': rows, 'pose': pose}, open(_base/'tex/camera-frames.json', 'w'))
+               'frames': rows, 'pose': pose,
+               'phone': [round(x, 4) for x in sum((bpy.data.objects['pscreen'].matrix_world @ Vector(c) for c in bpy.data.objects['pscreen'].bound_box), Vector())/8]}, open(_base/'tex/camera-frames.json', 'w'))
 
 # ------------------------------------------------------------------ 4. phone: off, then a notification
 def phone_notification():

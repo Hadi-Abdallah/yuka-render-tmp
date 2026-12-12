@@ -16,6 +16,8 @@ rng = np.random.default_rng(20261211)
 
 cam = json.load(open(os.path.join(D, 'tex/camera-frames.json')))
 frames = sorted(int(k) for k in cam['pose'])
+if 'phone' in cam:
+    PHONE = np.array(cam['phone'])
 pose = np.array([cam['pose'][str(f)] for f in frames])          # x y z, euler x y z
 N = int(round((frames[-1]+1)/FPS*SR)); t = np.arange(N)/SR
 
