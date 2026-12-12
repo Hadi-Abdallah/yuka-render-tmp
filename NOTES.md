@@ -58,3 +58,6 @@ Whole take: frames 0-960 (40 s). rebuild_tablet_scene.py execs filmed_look.py la
 - Sound: make_sound.py (room tone, laptop fan, handling from the camera motion, the phone's vibration on its stand at 20.8 s).
 - Final take: .github/workflows/take.yml (manual start only): rebuild, render_take.py in 24 jobs, finish_frames.py
   (post2 + moire -> PNG) per job, then encode with the sound. Needs pip OpenEXR for the passes.
+- Library: library_realism.py (exec'd before filmed_look): same books and order, but not flush (depth/skew/gaps),
+  rounder spines with a varnish sheen, per-volume age, worn head/tail, gold foil partly metallic, stamping pressed in,
+  dust on what faces up, two smaller volumes lying flat in the bottom-right compartment.
