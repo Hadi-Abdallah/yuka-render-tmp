@@ -1,5 +1,4 @@
 # Moire on the screens, the way a phone camera makes it (used by post2.py when the EXR has the passes).
-# The render's screen AOVs (filmed_look.py) say where each camera pixel lands on each panel. Here the
 # The render's screen AOVs (filmed_look.py) say where each final pixel lands on each panel. The panel's
 # sub-pixel grid (R, G, B stripes, black matrix) is sampled the way the phone's sensor does it: Bayer sites
 # at the sensor's own pitch (finer than the final pixels), then scaled down. Only beats slow enough to
